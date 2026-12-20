@@ -1,0 +1,9 @@
+{
+  "name": "vn-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sample": "node tools/build-sample.mjs",
+    "start": "node tools/serve.mjs"
+  }
+}

@@ -1,0 +1,13 @@
+// Keeps a copy of the editor on the iPad so it opens without internet.
+// Change VERSION whenever any file below changes, or iPads keep the old one.
+const VERSION = 'vn-editor-1';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'runner.js', 'store.js', 'story.js', 'zip.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'sample-story.zip'];
+
+self.addEventListener('install', e => e.waitUntil(
+  caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+self.addEventListener('activate', e => e.waitUntil(
+  caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('vn-editor-') && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => hit ?? fetch(e.request)));
+});

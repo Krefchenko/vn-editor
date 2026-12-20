@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Visual novel editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffd0d8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#35202f" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="VN Editor">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+<nav id="side" aria-label="Scenes">
+<input id="story" aria-label="Story title">
+<input id="find" type="search" placeholder="Search scenes" aria-label="Search scenes and dialogue">
+<div id="scenes"></div>
+<button class="out" data-a="addScene">Add scene</button>
+<div class="row"><button class="pri" data-a="export">Export</button><button class="ic out dots" data-a="storyMenu" aria-label="Story options"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button></div>
+<small id="backup"></small>
+</nav>
+<header>
+<button id="menu" class="ic" data-a="drawer" aria-label="Show scenes"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<input id="title" aria-label="Scene title" placeholder="Name this scene">
+<button class="ic dots" data-a="sceneMenu" aria-label="Scene options"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+<button class="ic" id="undo" data-a="undo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+<button class="ic" id="redo" data-a="redo" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+<div class="seg" id="views"></div>
+</header>
+<main id="edit"><div id="list"></div>
+<div id="add"><div class="line"><b>New group</b><div id="people"></div></div><div>
+<button class="out" data-a="addStep" data-v="choice">Choice</button>
+<button class="out" data-a="addStep" data-v="background">Background</button>
+<button class="out" data-a="addStep" data-v="hide">Exit</button>
+<button class="out" data-a="addStep" data-v="set">Variable</button>
+<button class="out" data-a="addStep" data-v="event">Gameplay</button>
+</div></div></main>
+<aside id="prev" aria-label="Preview"><div id="stage" class="stage"></div>
+<div id="pside"><button class="pri" data-a="play">Play from here</button><div id="where"></div>
+<p id="tip">With a keyboard: Return adds a text box to the group. Return on an empty one starts a new group. Option or Alt with a number switches the speaker. Pasted lines such as “Mia: Hello” are grouped by speaker.</p></div></aside>
+<section id="wide"></section>
+</div>
+<p id="notice" role="alert" hidden></p>
+<div id="pop"></div>
+<div id="play" role="dialog" aria-label="Story preview"></div>
+<input id="file" type="file" accept=".zip,application/zip" hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>
