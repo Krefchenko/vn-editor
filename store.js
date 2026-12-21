@@ -48,6 +48,19 @@ export async function save(story, view) {
   saved = next;
 }
 
+export async function putAsset(path, data) {
+  const tx = db.transaction('assets', 'readwrite');
+  tx.objectStore('assets').put(data, path);
+  await done(tx);
+}
+
+// Removes pictures and sounds nothing points to any more.
+export async function prune(keep) {
+  const tx = db.transaction('assets', 'readwrite'), files = tx.objectStore('assets');
+  for (const path of await all(files.getAllKeys())) if (!keep.has(path)) files.delete(path);
+  await done(tx);
+}
+
 export async function replaceAll(story, assets, view) {
   const tx = db.transaction(['story', 'scenes', 'assets'], 'readwrite');
   for (const name of ['story', 'scenes', 'assets']) tx.objectStore(name).clear();

@@ -12,6 +12,7 @@ export class Runner {
     this.music = 'none';
     this.cast = {};
     this.beat = null;
+    this.sounds = [];
   }
 
   // A later step or text box can be given, to preview from the middle of a scene.
@@ -77,6 +78,11 @@ export class Runner {
         continue;
       }
       this.apply(now);
+      if (now.type === 'sound' && now.sound) this.sounds.push(now.sound);
+      if (now.type === 'if' && this.story.scenes[now.to] && this.passes(now.if)) {
+        this.enter(now.to);
+        continue;
+      }
       if (now.type === 'text' && this.box < now.boxes.length) {
         return this.show({ type: 'text', character: now.character, pose: now.pose ?? '', text: now.boxes[this.box].text });
       }
@@ -91,7 +97,10 @@ export class Runner {
     return this.show({ type: 'end' });
   }
 
+  // Sounds that played since the last beat travel with it.
   show(beat) {
+    if (this.sounds.length) beat.sounds = this.sounds;
+    this.sounds = [];
     return (this.beat = beat);
   }
 
@@ -99,7 +108,7 @@ export class Runner {
   apply(now) {
     if (now.type === 'background') this.setLook(now);
     if (now.type === 'hide') delete this.cast[now.character];
-    if (now.type !== 'text') return;
+    if (now.type !== 'text' && now.type !== 'show') return;
     this.setLook(now);
     if (!now.character) return;
     for (const id in this.cast) if (this.cast[id].position === now.position) delete this.cast[id];

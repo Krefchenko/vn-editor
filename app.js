@@ -1,6 +1,6 @@
 import { Runner } from './runner.js';
 import * as store from './store.js';
-import { clone, fromZip, issues, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, FORMAT } from './story.js';
+import { clone, fromZip, issues, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, FORMAT } from './story.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
@@ -8,12 +8,16 @@ const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/><
 const DOTS = `<span class="dots">${icon('M5 12h.01M12 12h.01M19 12h.01')}</span>`, CROSS = icon('M6 6l12 12M18 6 6 18');
 const GRIP = `<button class="ic grip dots" aria-label="Drag to reorder">${icon('M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01')}</button>`;
 const SPOTS = [['left', 'L', 'Left'], ['center', 'C', 'Middle'], ['right', 'R', 'Right'], ['off', 'Off', 'Off screen']];
+const OPS = [['>=', 'is at least'], ['<=', 'is at most'], ['==', 'is'], ['!=', 'is not'], ['>', 'is more than'], ['<', 'is less than']];
+const PLAY = icon('M8 5v14l11-7z');
 const TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg' };
 
 // S is the story plus where the writer is in it. Scenes and the project are replaced on
 // every change, never edited in place, so undo can simply keep the old ones.
 let S, assets = new Map(), urls = new Map(), unexported = false;
-let mode = 'edit', past = [], future = [], lastKey = '', lastTime = 0, player = null, popped = null;
+let mode = 'edit', libTab = 'characters', past = [], future = [], lastKey = '', lastTime = 0, player = null, popped = null;
+// Recently picked characters and backgrounds come first in pickers.
+const recent = JSON.parse(localStorage.getItem('vn-recent') ?? '{}');
 
 // ---------- reading the story ----------
 const scene = () => S.scenes[S.cur];
@@ -22,6 +26,7 @@ const personName = id => id ? people()[id]?.name ?? id : 'Narrator';
 const poseName = (id, pose) => people()[id]?.poses[pose]?.name ?? pose;
 const sceneName = id => S.scenes[id]?.title || 'Untitled scene';
 const tuneName = id => id === 'none' ? 'None' : tunes()[id]?.name ?? id;
+const sounds = () => S.library.sounds;
 const chapterOf = id => S.project.chapters.find(c => c.scenes.includes(id));
 const stageAt = step => new Runner(S).lookAt(S.cur, step);
 
@@ -42,7 +47,7 @@ function change(edit, key = '') {
 function travel(from, to) {
   if (!from.length) return;
   to.push({ ...S });
-  S = { ...from.pop(), library: S.library };
+  S = { ...from.pop() };
   lastKey = ''; unexported = true;
   save(); draw();
 }
@@ -68,6 +73,12 @@ function setAssets(next) {
   for (const url of urls.values()) URL.revokeObjectURL(url);
   assets = next;
   urls = new Map([...assets].map(([path, data]) => [path, URL.createObjectURL(new Blob([data], { type: TYPES[path.split('.').pop().toLowerCase()] ?? '' }))]));
+}
+function addAsset(path, data) {
+  if (urls.has(path)) URL.revokeObjectURL(urls.get(path));
+  assets.set(path, data);
+  urls.set(path, URL.createObjectURL(new Blob([data], { type: TYPES[path.split('.').pop().toLowerCase()] ?? '' })));
+  return store.putAsset(path, data);
 }
 const img = (path, cls = '') => urls.has(path) ? `<img class="${cls}" src="${urls.get(path)}" alt="" draggable="false">` : `<i class="${cls} blank"></i>`;
 const sprite = (id, pose, cls) => img(people()[id]?.poses[pose]?.image, cls);
@@ -105,41 +116,61 @@ function card(s, i) {
   const more = `<button class="ic" data-a="stepMenu" aria-label="Step options">${DOTS}</button>`;
   const who = `<button class="pick" data-a="character" aria-label="Character: ${esc(personName(s.character))}">${face(s.character, s.pose)}<span>${esc(personName(s.character))}</span></button>`;
   const row = html => `<div class="row">${GRIP}${html}${more}</div>`;
+  const posePick = s => `<button class="pick pose" data-a="pose" aria-label="Pose: ${esc(poseName(s.character, s.pose))}"><span>${esc(poseName(s.character, s.pose))}</span></button>`;
+  const spots = (s, list) => `<div class="seg" role="group" aria-label="Position">${list.map(([v, short, name]) => `<button data-a="position" data-v="${v}" aria-pressed="${s.position === v}" aria-label="${name}" title="${name}">${short}</button>`).join('')}</div>`;
   let h = '';
   if (s.type === 'text') {
     const before = stageAt(i - 1);
-    h = row(who + (s.character ? `<button class="pick pose" data-a="pose" aria-label="Pose: ${esc(poseName(s.character, s.pose))}"><span>${esc(poseName(s.character, s.pose))}</span></button><div class="seg" role="group" aria-label="Position">${SPOTS.map(([v, short, name]) => `<button data-a="position" data-v="${v}" aria-pressed="${s.position === v}" aria-label="${name}" title="${name}">${short}</button>`).join('')}</div>` : ''))
+    h = row(who + (s.character ? posePick(s) + spots(s, SPOTS) : ''))
       + `<div class="row setup"><button class="pick" data-a="background" aria-label="Background for this group">${place(s.background || before.background)}<span>${s.background ? esc(places()[s.background]?.name ?? s.background) : 'Same background'}</span></button><div>${select('music', [['', `Same music (${tuneName(before.music)})`], ...tuneOptions()], s.music, 'Music for this group')}</div></div>`
       + s.boxes.map((b, k) => `<div class="tb" data-k="${k}">${area(`tx${i}-${k}`, 'text', b.text, 'Type the dialogue', `Text box ${k + 1} of ${s.boxes.length}`)}<button class="ic" data-a="boxMenu" aria-label="Options for text box ${k + 1}">${DOTS}</button></div>`).join('')
       + '<div><button class="add" data-a="addBox">Add text box</button></div>';
   }
   if (s.type === 'choice') {
     h = row('<b>Choice</b>') + area(`tx${i}-0`, 'prompt', s.prompt, 'Question or prompt', 'Choice prompt')
-      + s.options.map((o, n) => `<div class="opt" data-n="${n}"><input id="op${i}-${n}" data-a="optionText" value="${esc(o.text)}" placeholder="What the player picks" aria-label="Option ${n + 1}">${select('optionTo', sceneOptions('Carry on below'), o.to, 'Goes to')}${select('optionIf', varOptions(o.if?.var, [['', 'Always shown']]).map(([v, t]) => [v, !v || v === '+new' ? t : `Only if ${v} ${v === o.if?.var ? `${o.if.op} ${o.if.value}` : '>= 1'}`]), o.if?.var ?? '', 'Condition')}<button class="ic" data-a="removeOption" aria-label="Remove option ${n + 1}">${CROSS}</button></div>`).join('')
+      + s.options.map((o, n) => `<div class="opt" data-n="${n}"><input id="op${i}-${n}" data-a="optionText" value="${esc(o.text)}" placeholder="What the player picks" aria-label="Option ${n + 1}"><button class="ic" data-a="removeOption" aria-label="Remove option ${n + 1}">${CROSS}</button>${select('optionTo', sceneOptions('Carry on below'), o.to, 'Goes to')}${rule('option', o.if, 'Always shown', 'Only if ')}</div>`).join('')
       + '<div><button class="add" data-a="addOption">Add an option</button></div>';
   }
   if (s.type === 'background') h = row(`<b>Change background</b><button class="pick" data-a="background">${place(s.background)}<span>${esc(places()[s.background]?.name ?? s.background)}</span></button>`);
   if (s.type === 'hide') h = row(who + '<b>leaves the stage</b>');
+  if (s.type === 'show') h = row('<b>Show</b>' + who + posePick(s) + spots(s, SPOTS.slice(0, 3)));
+  if (s.type === 'sound') h = row(`<b>Play sound</b>${Object.keys(sounds()).length ? `<div class="w170">${select('sound', [...(s.sound in sounds() ? [] : [['', 'Choose a sound']]), ...Object.keys(sounds()).map(id => [id, sounds()[id].name])], s.sound, 'Sound')}</div><button class="ic" data-a="listen" data-kind="sounds" data-v="${esc(s.sound)}" aria-label="Listen">${PLAY}</button>` : '<button class="out" data-a="view" data-v="library" data-tab="sounds">Add sounds to the library</button>'}`);
+  if (s.type === 'if') h = row('<b>Jump to another scene</b>') + `<div class="row setup">${rule('jump', s.if, 'Always', 'If ')}<div>${select('jumpTo', sceneOptions('Choose a scene').map(([v, t]) => [v, v ? 'Go to ' + t : t]), s.to, 'Scene to go to')}</div></div>`;
   if (s.type === 'set') h = row(`<div class="w90">${select('op', [['add', 'Add'], ['set', 'Set']], s.op, 'Add or set')}</div><input id="nu${i}" class="w90" data-a="value" type="number" step="any" value="${esc(s.value)}" aria-label="Amount"><b>${s.op === 'set' ? 'as' : 'to'}</b><div class="w170">${select('var', varOptions(s.var), s.var, 'Variable')}</div>`);
   if (s.type === 'event') h = row('<b>Run gameplay in Godot</b>') + `<div class="row setup"><input id="ev${i}" data-a="name" value="${esc(s.name)}" placeholder="fishing_minigame" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Gameplay name"><div>${select('saveAs', varOptions(s.save_as, [['', 'Don’t save the result']]).map(([v, t]) => [v, v && v !== '+new' ? 'Save result as ' + t : t]), s.save_as, 'Save the result')}</div></div>`;
   return `<article class="step" data-i="${i}">${h}</article>`;
 }
 
+// A rule such as "mia_trust is at least 2". none labels having no rule.
+function rule(prefix, r, none, lead) {
+  const vars = varOptions(r?.var, [['', none]]).map(([v, t]) => [v, v && v !== '+new' ? lead + t : t]);
+  return `<div class="cond">${select(prefix + 'If', vars, r?.var ?? '', 'Condition')}${r ? select(prefix + 'Op', OPS, r.op, 'Comparison') + `<input class="w90" data-a="${prefix}Value" type="number" step="any" inputmode="decimal" value="${esc(r.value)}" aria-label="Value">` : ''}</div>`;
+}
+
 function drawSide() {
   const find = $('#find').value.trim().toLowerCase();
-  const words = s => [s.title, ...s.steps.flatMap(x => [x.prompt, ...(x.boxes ?? x.options ?? []).map(b => b.text)])].join(' ').toLowerCase();
+  // Each line of a scene with where it is, so a search can jump straight to it.
+  const lines = s => s.steps.flatMap((x, i) => [...(x.prompt ? [[i, 0, x.prompt]] : []), ...(x.boxes ?? x.options ?? []).map((b, k) => [i, x.boxes ? k : 0, b.text])]);
   const h = S.project.chapters.map((c, n) => {
-    const ids = c.scenes.filter(id => !find || words(S.scenes[id]).includes(find));
-    return ids.length ? `<h2>Chapter ${n + 1}: ${esc(c.name)}</h2>` + ids.map(id => `<button class="sc" data-a="open" data-id="${esc(id)}" aria-current="${id === S.cur}">${place(S.scenes[id].background)}<span>${esc(sceneName(id))}</span></button>`).join('') : '';
+    const found = c.scenes.map(id => [id, find ? lines(S.scenes[id]).filter(l => l[2].toLowerCase().includes(find)) : []])
+      .filter(([id, hits]) => !find || hits.length || sceneName(id).toLowerCase().includes(find));
+    if (!found.length) return '';
+    return `<div class="ch"><h2>Chapter ${n + 1}: ${esc(c.name)}</h2>${find ? '' : `<button class="ic dots" data-a="chapterMenu" data-c="${esc(c.id)}" aria-label="Options for chapter ${n + 1}">${DOTS}</button>`}</div>`
+      + found.map(([id, hits]) => `<button class="sc" data-a="open" data-id="${esc(id)}" aria-current="${id === S.cur}">${place(S.scenes[id].background)}<span>${esc(sceneName(id))}</span></button>`
+        + hits.slice(0, 3).map(([i, k, text]) => `<button class="hit" data-a="open" data-id="${esc(id)}" data-i="${i}" data-k="${k}">${esc(snippet(text, find))}</button>`).join('')
+        + (hits.length > 3 ? `<small class="more">and ${hits.length - 3} more</small>` : '')).join('');
   }).join('');
   $('#scenes').innerHTML = h || '<p>No scenes match.</p>';
 }
 
+const snippet = (text, find) => { const at = text.toLowerCase().indexOf(find); return (at > 24 ? '…' + text.slice(at - 20) : text).slice(0, 70); };
+
 // The parts that follow the cursor. Leaves the text boxes alone, so typing isn't disturbed.
 function refresh() {
-  const s = scene(), now = s.steps[S.sel], found = issues(S).length, look = stageAt(S.sel);
+  const s = scene(), now = s.steps[S.sel], found = issues(S, assets).length, look = stageAt(S.sel);
   $('#stage').innerHTML = stage(look, beatOf(now, S.sub));
-  $('#views').innerHTML = [['edit', 'Write'], ['map', 'Map'], ['check', 'Check']].map(([v, t]) => `<button data-a="view" data-v="${v}" aria-pressed="${mode === v}">${t}${v === 'check' && found ? `<span class="count">${found}</span>` : ''}</button>`).join('');
+  $('#views').innerHTML = [['edit', 'Write'], ['map', 'Map'], ['check', 'Check'], ['library', 'Library']].map(([v, t]) => `<button data-a="view" data-v="${v}" aria-pressed="${mode === v}">${t}${v === 'check' && found ? `<span class="count">${found}</span>` : ''}</button>`).join('');
+  $('#people').innerHTML = [...Object.keys(people()), ''].map(id => `<button class="cast" data-a="addGroup" data-v="${esc(id)}" aria-label="New group for ${esc(personName(id))}">${face(id)}${esc(personName(id))}</button>`).join('');
   $('#undo').disabled = !past.length;
   $('#redo').disabled = !future.length;
   $('#where').innerHTML = `<span>Step ${Math.min(S.sel + 1, s.steps.length)} of ${s.steps.length}${now?.type === 'text' ? `, text ${S.sub + 1} of ${now.boxes.length}` : ''}</span><span>Music: ${esc(tuneName(look.music))}</span>`;
@@ -162,9 +193,9 @@ function draw() {
     + `<div class="end"><label>When this scene ends, go to${select('next', sceneOptions('Nowhere, unless a choice leads on'), s.next, 'Next scene')}</label><label>Scene name in Godot<input id="sid" value="${esc(S.cur)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>`;
   $('#list').scrollTop = top;
   $$('textarea').forEach(grow);
-  $('#people').innerHTML = [...Object.keys(people()), ''].map(id => `<button class="cast" data-a="addGroup" data-v="${esc(id)}" aria-label="New group for ${esc(personName(id))}">${face(id)}${esc(personName(id))}</button>`).join('');
   if (mode === 'map') drawMap();
   if (mode === 'check') drawCheck();
+  if (mode === 'library') drawLibrary();
   refresh();
 }
 function grow(t) {
@@ -193,42 +224,57 @@ function drawMap() {
   $('#wide').innerHTML = `<h2>${esc(chapter.name)}</h2><p>Tap a scene to open it.${loose.length ? ' Scenes along the bottom aren’t connected to the rest of this chapter.' : ''}</p><div class="map" style="width:${width}px;height:${height}px"><svg width="${width}" height="${height}" aria-hidden="true">${lines}</svg>${Object.keys(at).map(id => `<button class="node${chapter.scenes.includes(id) ? ok.has(id) ? '' : ' lost' : ' far'}" data-a="open" data-id="${esc(id)}" aria-current="${id === S.cur}" style="left:${at[id][0]}px;top:${at[id][1]}px">${place(S.scenes[id].background)}<span>${esc(sceneName(id))}</span></button>`).join('')}</div>`;
 }
 function drawCheck() {
-  const found = issues(S);
-  $('#wide').innerHTML = `<h2>${found.length ? `${found.length} ${found.length === 1 ? 'thing' : 'things'} to fix` : 'Everything connects'}</h2><p>${found.length ? 'Tap one to go straight to it.' : 'Every scene can be reached and no text is missing.'}</p>`
-    + found.map(f => `<button class="issue" data-a="open" data-id="${esc(f.id)}" data-i="${f.step}" data-k="${f.box}">${place(S.scenes[f.id].background)}<span><b>${esc(sceneName(f.id))}</b>${esc(f.message)}</span></button>`).join('');
+  const found = issues(S, assets);
+  $('#wide').innerHTML = `<h2>${found.length ? `${found.length} ${found.length === 1 ? 'thing' : 'things'} to fix` : 'Everything connects'}</h2><p>${found.length ? 'Tap one to go straight to it.' : 'Every scene can be reached, no text is missing, and every picture and sound is there.'}</p>`
+    + found.map(f => f.lib
+      ? `<button class="issue" data-a="view" data-v="library" data-tab="${f.lib}"><i class="bgth blank"></i><span><b>Library</b>${esc(f.message)}</span></button>`
+      : `<button class="issue" data-a="open" data-id="${esc(f.id)}" data-i="${f.step}" data-k="${f.box}">${place(S.scenes[f.id].background)}<span><b>${esc(sceneName(f.id))}</b>${esc(f.message)}</span></button>`).join('');
 }
 
 // ---------- pop-up menus ----------
-// items: [value, html, selected]
-function pop(from, items, cls, then) {
+// items: [value, html, selected, disabled]. A kind puts recent picks first and is remembered.
+function pop(from, items, cls, then, kind) {
   const p = $('#pop');
-  popped = { from, then };
+  if (kind) {
+    const order = recent[kind] ?? [], rank = v => v === '' ? -1 : order.includes(v) ? order.indexOf(v) : order.length;
+    items = items.map((x, n) => [x, n]).sort((a, b) => rank(a[0][0]) - rank(b[0][0]) || a[1] - b[1]).map(([x]) => x);
+  }
+  popped = { from, then, kind };
   p.className = cls + ' open';
-  p.innerHTML = items.map(([v, html, on]) => `<button data-pick="${esc(v)}" aria-selected="${!!on}">${html}</button>`).join('');
+  p.innerHTML = (items.length > 8 ? '<input id="popfind" type="search" placeholder="Search" aria-label="Search this list">' : '')
+    + items.map(([v, html, on, off]) => `<button data-pick="${esc(v)}" aria-selected="${!!on}"${off ? ' disabled' : ''}>${html}</button>`).join('');
   const b = from.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight, below = b.bottom + 6;
   p.style.left = Math.max(8, Math.min(b.left, innerWidth - w - 8)) + 'px';
   p.style.top = (below + h < innerHeight ? below : Math.max(8, b.top - h - 6)) + 'px';
-  (p.querySelector('[aria-selected=true]') ?? p.firstChild).focus({ preventScroll: true });
+  (p.querySelector('[aria-selected=true]') ?? p.querySelector('button:enabled'))?.focus({ preventScroll: true });
 }
 function closePop() {
   $('#pop').className = '';
   popped = null;
 }
+function remember(kind, value) {
+  if (!kind || value === '') return;
+  recent[kind] = [value, ...(recent[kind] ?? []).filter(v => v !== value)].slice(0, 6);
+  localStorage.setItem('vn-recent', JSON.stringify(recent));
+}
 
 // ---------- editing ----------
+// A character's last pose and place, or a free place on stage.
+function placement(character, after) {
+  const before = scene().steps.slice(0, after + 1).findLast(s => (s.type === 'text' || s.type === 'show') && s.character === character);
+  const used = Object.values(stageAt(after).cast).map(c => c.position);
+  return {
+    pose: before?.pose ?? Object.keys(people()[character]?.poses ?? {})[0] ?? '',
+    position: before && before.position !== 'off' ? before.position : ['left', 'right', 'center'].find(p => !used.includes(p)) ?? 'center',
+  };
+}
 function textStep(character, after, texts = ['']) {
-  const step = { id: newId('s'), type: 'text', character };
-  if (character) {
-    const before = scene().steps.slice(0, after + 1).findLast(s => s.type === 'text' && s.character === character);
-    const used = Object.values(stageAt(after).cast).map(c => c.position);
-    step.pose = before?.pose ?? Object.keys(people()[character].poses)[0] ?? '';
-    step.position = before?.position ?? ['left', 'right', 'center'].find(p => !used.includes(p)) ?? 'center';
-  }
-  return { ...step, background: '', music: '', boxes: texts.map(newBox) };
+  return { id: newId('s'), type: 'text', character, ...(character && placement(character, after)), background: '', music: '', boxes: texts.map(newBox) };
 }
 function setCharacter(steps, i, character) {
   const s = steps[i];
   if (s.type === 'hide') { s.character = character; return; }
+  if (s.type === 'show') { Object.assign(s, { character }, placement(character, i - 1)); return; }
   const { id, background, music, boxes } = s;
   steps[i] = { ...textStep(character, i - 1), id, background, music, boxes };
 }
@@ -237,7 +283,10 @@ function fresh(type) {
   return {
     choice: () => ({ id, type, prompt: '', options: [newOption(), newOption()] }),
     background: () => ({ id, type, background: Object.keys(places()).find(b => b !== stageAt(S.sel).background) ?? scene().background }),
-    hide: () => ({ id, type, character: onStage[0] ?? Object.keys(people())[0] }),
+    hide: () => ({ id, type, character: onStage[0] ?? Object.keys(people())[0] ?? '' }),
+    show: () => { const character = Object.keys(people()).find(c => !onStage.includes(c)) ?? Object.keys(people())[0] ?? ''; return { id, type, character, ...placement(character, S.sel) }; },
+    sound: () => ({ id, type, sound: recent.sound?.find(v => v in sounds()) ?? Object.keys(sounds())[0] ?? '' }),
+    if: () => ({ id, type, ...(variables.length && { if: { var: variables[0], op: '>=', value: 1 } }), to: '' }),
     set: () => ({ id, type, var: variables[0] ?? 'points', op: 'add', value: 1 }),
     event: () => ({ id, type, name: '', args: {}, save_as: '' }),
   }[type]();
@@ -294,50 +343,235 @@ function addScene(chapter) {
   $('#title').focus();
 }
 // Changes a scene's Godot name everywhere it is used. An empty name takes the scene out.
-function renameScene(from, to) {
-  change(() => {
-    const point = id => id === from ? to : id, next = {};
-    for (const id in S.scenes) {
-      let s = S.scenes[id];
-      if (links(s).includes(from)) {
-        s = clone(s);
-        s.next = point(s.next);
-        for (const x of s.steps) for (const o of x.options ?? []) o.to = point(o.to);
+const renameScene = (from, to) => change(() => relink({ [from]: to }));
+// Points every link at new scene names. A scene renamed to '' is taken out, and links to it carry on instead.
+function relink(names) {
+  const point = id => id in names ? names[id] : id, next = {};
+  for (const id in S.scenes) {
+    let s = S.scenes[id];
+    if (links(s).some(to => to in names)) {
+      s = clone(s);
+      s.next = point(s.next);
+      for (const x of s.steps) {
+        for (const o of x.options ?? []) o.to = point(o.to);
+        if (x.type === 'if') x.to = point(x.to);
       }
-      if (id !== from) next[id] = s;
-      else if (to) next[to] = { ...s, id: to };
     }
-    S.scenes = next;
-    for (const c of S.project.chapters) c.scenes = c.scenes.map(point).filter(Boolean);
-    S.project.chapters = S.project.chapters.filter(c => c.scenes.length);
-    S.project.start = point(S.project.start) || sceneIds(S)[0];
-    S.cur = to || sceneIds(S)[0];
+    if (!(id in names)) next[id] = s;
+    else if (names[id]) next[names[id]] = { ...s, id: names[id] };
+  }
+  S.scenes = next;
+  for (const c of S.project.chapters) c.scenes = c.scenes.map(point).filter(Boolean);
+  S.project.chapters = S.project.chapters.filter(c => c.scenes.length);
+  S.project.start = point(S.project.start) || sceneIds(S)[0];
+  if (S.cur in names) Object.assign(S, { cur: names[S.cur] || sceneIds(S)[0], sel: 0, sub: 0 });
+}
+function copyScene() {
+  const from = scene(), id = slug(S.cur + ' copy', S.scenes);
+  change(() => {
+    const c = chapterOf(S.cur).scenes;
+    c.splice(c.indexOf(S.cur) + 1, 0, id);
+    S.scenes[id] = { ...clone(from), id, title: from.title ? from.title + ' (copy)' : '', steps: from.steps.map(s => renew(clone(s))) };
   });
+  openScene(id);
 }
 function askVariable() {
   const name = prompt('Name for the new variable, such as mia_trust');
-  if (!name?.trim()) return null;
-  const id = slug(name);
-  return id in S.project.variables ? id : (S.project.variables = { ...S.project.variables, [id]: 0 }, id);
+  return name?.trim() ? slug(name, {}, 'variable') : null;
 }
+
+// ---------- the library ----------
+const TABS = [['characters', 'Characters'], ['backgrounds', 'Backgrounds'], ['sounds', 'Music and sounds'], ['variables', 'Variables']];
+const COLORS = ['#c2415f', '#23727f', '#a3601a', '#6a4bc4', '#2f7d32', '#b0407f', '#3d5fa8', '#8a6d1f'];
+const usedText = n => n ? `Used ${n === 1 ? 'once' : `${n} times`}` : 'Not used yet';
+const field = (lib, value, label, extra = '') => `<input data-lib="${lib}" value="${esc(value)}" aria-label="${label}" ${extra}>`;
+const dots = (a, label, extra = '') => `<button class="ic" data-a="${a}" aria-label="${label}" ${extra}>${DOTS}</button>`;
+
+function drawLibrary() {
+  const used = usage(S), n = (kind, id) => used.get(`${kind}:${id}`) ?? 0;
+  let h = `<h2>Library</h2><p>Pictures and sounds are kept on this device and go into the export. Tap a picture to replace it.</p><div class="seg tabs">${TABS.map(([v, t]) => `<button data-a="view" data-v="library" data-tab="${v}" aria-pressed="${libTab === v}">${t}</button>`).join('')}</div>`;
+  if (libTab === 'characters') {
+    h += Object.entries(people()).map(([id, c]) => `<section class="ent" data-kind="characters" data-id="${esc(id)}"><div class="row">${face(id)}${field('name', c.name, 'Character name', 'class="big"')}<input type="color" data-lib="color" value="${esc(/^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '#2440e0')}" aria-label="Name tag colour for ${esc(c.name)}"><small>${usedText(n('character', id))}</small>${dots('libMenu', `Options for ${esc(c.name)}`)}</div>
+      <div class="tiles poses">${Object.entries(c.poses ?? {}).map(([p, pose]) => `<div class="tile" data-pose="${esc(p)}"><button class="pic" data-a="replace" aria-label="Replace the picture for ${esc(pose.name)}">${img(pose.image)}</button><div class="row">${field('pose', pose.name, 'Pose name')}${dots('poseMenu', `Options for ${esc(pose.name)}`)}</div><small>${usedText(n('pose', `${id}/${p}`))}</small></div>`).join('')}
+      <button class="tile addtile" data-a="addFiles" data-what="pose">Add poses</button></div></section>`).join('')
+      + '<button class="out" data-a="addCharacter">Add a character</button>';
+  }
+  if (libTab === 'backgrounds') {
+    h += `<div class="tiles wide">${Object.entries(places()).map(([id, b]) => `<div class="tile" data-kind="backgrounds" data-id="${esc(id)}"><button class="pic" data-a="replace" aria-label="Replace the picture for ${esc(b.name)}">${img(b.image)}</button><div class="row">${field('name', b.name, 'Background name')}${dots('libMenu', `Options for ${esc(b.name)}`)}</div><small>${usedText(n('background', id))}</small></div>`).join('')}
+      <button class="tile addtile" data-a="addFiles" data-what="backgrounds">Add backgrounds</button></div>`;
+  }
+  if (libTab === 'sounds') {
+    const list = (kind, title, word) => `<h3>${title}</h3>${Object.entries(S.library[kind]).map(([id, m]) => `<div class="ent row" data-kind="${kind}" data-id="${esc(id)}"><button class="ic" data-a="listen" data-kind="${kind}" data-v="${esc(id)}" aria-label="Listen to ${esc(m.name)}">${PLAY}</button>${field('name', m.name, `Name of ${word}`, 'class="big"')}<small>${esc(m.file?.split('/').pop() ?? '')}<br>${usedText(n(kind === 'music' ? 'music' : 'sound', id))}</small>${dots('libMenu', `Options for ${esc(m.name)}`)}</div>`).join('')}<button class="out" data-a="addFiles" data-what="${kind}">Add ${title.toLowerCase()}</button>`;
+    h += list('music', 'Music', 'the music') + list('sounds', 'Sounds', 'the sound') + '<p>Music loops until it changes. Sounds play once. Godot plays MP3, OGG and WAV files.</p>';
+  }
+  if (libTab === 'variables') {
+    h += `<p>Variables count things such as trust or money. Choices, jumps and gameplay can change them and check them.</p>${Object.entries(S.project.variables).map(([v, start]) => `<div class="ent row" data-kind="variables" data-id="${esc(v)}">${field('varName', v, 'Variable name', 'class="big" autocapitalize="off" autocorrect="off" spellcheck="false"')}<label>Starts at<input class="w90" data-lib="start" type="number" step="any" inputmode="decimal" value="${esc(start)}"></label><small>${usedText(n('variable', v))}</small><button class="ic" data-a="dropVariable" aria-label="Delete ${esc(v)}"${n('variable', v) ? ' disabled title="Still used"' : ''}>${CROSS}</button></div>`).join('')}<button class="out" data-a="addVariable">Add a variable</button>`;
+  }
+  $('#wide').innerHTML = `<div class="lib">${h}</div>`;
+}
+
+// Where a library control is: the kind ("characters"), the id and, for poses, the pose.
+function libSpot(e) {
+  const ent = e.closest('[data-kind]');
+  return { kind: ent.dataset.kind, id: ent.dataset.id, pose: e.closest('[data-pose]')?.dataset.pose };
+}
+function changeLibrary(edit, key) {
+  change(() => { S.library = clone(S.library); edit(S.library); }, key);
+}
+function libInput(e) {
+  const { kind, id, pose } = libSpot(e), v = e.value;
+  if (e.dataset.lib === 'start') return change(() => { S.project.variables[id] = Number(v) || 0; }, 'start' + id);
+  if (e.dataset.lib === 'varName') return;
+  changeLibrary(lib => {
+    const what = lib[kind][id];
+    if (e.dataset.lib === 'pose') what.poses[pose].name = v;
+    else what[e.dataset.lib] = v;
+  }, `lib${kind}${id}${pose}${e.dataset.lib}`);
+}
+function renameVariable(from, wanted) {
+  const to = slug(wanted, {}, '');
+  if (!to || to === from) return draw();
+  if (to in S.project.variables) { draw(); return notice(`There is already a variable called ${to}.`); }
+  change(() => {
+    S.project.variables = Object.fromEntries(Object.entries(S.project.variables).map(([k, v]) => [k === from ? to : k, v]));
+    const point = r => { if (r?.var === from) r.var = to; };
+    for (const sid in S.scenes) {
+      const s = clone(S.scenes[sid]);
+      for (const x of s.steps) {
+        if (x.type === 'set' && x.var === from) x.var = to;
+        if (x.type === 'event' && x.save_as === from) x.save_as = to;
+        point(x.if);
+        for (const o of x.options ?? []) point(o.if);
+      }
+      if (JSON.stringify(s) !== JSON.stringify(S.scenes[sid])) S.scenes[sid] = s;
+    }
+  });
+  notice('');
+}
+
+// Files from the iPad: Photos, Files or the camera.
+let picking = null;
+function pickFiles(accept, multiple, then) {
+  const f = $('#pick');
+  f.accept = accept; f.multiple = multiple; f.value = '';
+  picking = then;
+  f.click();
+}
+const niceName = file => { const s = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Untitled'; return s[0].toUpperCase() + s.slice(1); };
+// What a file really is, from its first bytes, since names can be wrong.
+function kindOf(b) {
+  const text = (from, to) => String.fromCharCode(...b.slice(from, to));
+  if (b[0] === 0x89 && text(1, 4) === 'PNG') return 'png';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+  if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'webp';
+  if (text(0, 4) === 'RIFF' && text(8, 12) === 'WAVE') return 'wav';
+  if (text(0, 4) === 'OggS') return 'ogg';
+  if (text(0, 3) === 'ID3' || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return 'mp3';
+  if (/^\s*(<\?xml|<svg|<!--)/i.test(new TextDecoder().decode(b.slice(0, 200)))) return 'svg';
+  return '';
+}
+async function readFile(file, audio) {
+  const data = new Uint8Array(await file.arrayBuffer()), kind = kindOf(data);
+  if (audio) {
+    if (!['mp3', 'ogg', 'wav'].includes(kind)) throw new Error(`${file.name} can’t be played in Godot. Use an MP3, OGG or WAV file`);
+    return [kind, data];
+  }
+  if (['png', 'jpg', 'webp', 'svg'].includes(kind)) return [kind, data];
+  // Anything else, such as a HEIC photo, becomes a PNG that Godot can read.
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); } catch { throw new Error(`${file.name} couldn’t be read as a picture`); }
+  const canvas = Object.assign(document.createElement('canvas'), { width: bitmap.width, height: bitmap.height });
+  canvas.getContext('2d').drawImage(bitmap, 0, 0);
+  const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
+  return ['png', new Uint8Array(await blob.arrayBuffer())];
+}
+const FOLDERS = { backgrounds: 'art/backgrounds', music: 'audio/music', sounds: 'audio/sounds' };
+// Adds files as new poses, backgrounds, music or sounds, or replaces one entry's file.
+async function takeFiles(files, { kind, id, pose, replace }) {
+  const audio = kind === 'music' || kind === 'sounds', added = [];
+  try {
+    for (const file of files) {
+      const [ext, data] = await readFile(file, audio);
+      added.push({ name: niceName(file), ext, data });
+    }
+  } catch (err) { return notice(err.message + '. Nothing was added.'); }
+  const lib = clone(S.library), writes = [];
+  for (const { name, ext, data } of added) {
+    if (kind === 'characters') {
+      const poses = lib.characters[id].poses ??= {}, p = replace ? pose : slug(name, poses, 'pose');
+      const path = `art/characters/${id}/${p}.${ext}`;
+      poses[p] = { name: replace ? poses[p].name : name, image: path };
+      writes.push([path, data]);
+    } else {
+      const own = replace ? id : slug(name, lib[kind], kind === 'backgrounds' ? 'background' : 'sound');
+      const path = `${FOLDERS[kind]}/${own}.${ext}`;
+      lib[kind][own] = { ...lib[kind][own], name: replace ? lib[kind][own].name : name, [audio ? 'file' : 'image']: path };
+      writes.push([path, data]);
+    }
+  }
+  try { for (const [path, data] of writes) await addAsset(path, data); } catch (err) { return notice(`The files couldn’t be saved on this device (${err.message}).`); }
+  change(() => { S.library = lib; });
+  notice('');
+}
+const libActions = {
+  addCharacter() {
+    const name = prompt('What is the character called?');
+    if (!name?.trim()) return;
+    const id = slug(name, people(), 'character');
+    changeLibrary(lib => { lib.characters[id] = { name: name.trim(), color: COLORS[Object.keys(lib.characters).length % COLORS.length], poses: {} }; });
+  },
+  addFiles(e) {
+    const what = e.dataset.what, spot = what === 'pose' ? { ...libSpot(e), kind: 'characters' } : { kind: what };
+    pickFiles(what === 'music' || what === 'sounds' ? 'audio/*,.mp3,.ogg,.wav' : 'image/*', true, files => takeFiles(files, spot));
+  },
+  replace(e) {
+    const spot = libSpot(e);
+    pickFiles(spot.kind === 'music' || spot.kind === 'sounds' ? 'audio/*,.mp3,.ogg,.wav' : 'image/*', false, files => takeFiles(files, { ...spot, replace: true }));
+  },
+  libMenu(e) {
+    const { kind, id } = libSpot(e), word = { characters: 'character', backgrounds: 'background', music: 'music', sounds: 'sound' }[kind];
+    const n = usage(S).get(`${word}:${id}`) ?? 0, audio = kind === 'music' || kind === 'sounds';
+    pop(e, [...(kind === 'characters' ? [] : [['replace', audio ? 'Replace the file' : 'Replace the picture']]),
+      ['delete', n ? `Can’t delete: ${usedText(n).toLowerCase()}` : 'Delete', false, !!n]], '', what => {
+      if (what === 'replace') return libActions.replace(e);
+      changeLibrary(lib => { delete lib[kind][id]; });
+    });
+  },
+  poseMenu(e) {
+    const { id, pose } = libSpot(e), n = usage(S).get(`pose:${id}/${pose}`) ?? 0;
+    pop(e, [['replace', 'Replace the picture'], ['delete', n ? `Can’t delete: ${usedText(n).toLowerCase()}` : 'Delete this pose', false, !!n]], '', what => {
+      if (what === 'replace') return libActions.replace(e);
+      changeLibrary(lib => { delete lib.characters[id].poses[pose]; });
+    });
+  },
+  addVariable() {
+    const id = askVariable();
+    if (id) change(() => { S.project.variables = { ...S.project.variables, [id]: S.project.variables[id] ?? 0 }; });
+  },
+  dropVariable(e) {
+    const { id } = libSpot(e);
+    change(() => { delete S.project.variables[id]; });
+  },
+};
 
 // ---------- buttons ----------
 const A = {
   open: e => openScene(e.dataset.id, +(e.dataset.i ?? 0), +(e.dataset.k ?? 0)),
-  view: e => { mode = e.dataset.v; draw(); },
+  view: e => { mode = e.dataset.v; libTab = e.dataset.tab ?? libTab; draw(); $('#wide').scrollTop = 0; },
+  listen: e => { const file = S.library[e.dataset.kind][e.dataset.v]?.file; if (urls.has(file)) { sample.src = urls.get(file); sample.play().catch(() => {}); } },
   drawer: () => $('#app').classList.toggle('drawer'),
   undo: () => travel(past, future),
   redo: () => travel(future, past),
   addScene: () => addScene(chapterOf(S.cur).id),
   addGroup: e => insert(textStep(e.dataset.v, S.sel)),
   addStep: e => insert(fresh(e.dataset.v)),
-  character: (e, s, i) => pop(e, [...Object.keys(people()), ...(s.type === 'hide' ? [] : [''])].map(id => [id, face(id) + esc(personName(id)), id === s.character]), '', id => change(x => setCharacter(x.steps, i, id))),
+  character: (e, s, i) => pop(e, [...Object.keys(people()), ...(s.type === 'text' ? [''] : [])].map(id => [id, face(id) + esc(personName(id)), id === s.character]), '', id => change(x => setCharacter(x.steps, i, id)), 'character'),
   pose: (e, s, i) => pop(e, Object.keys(people()[s.character].poses).map(p => [p, sprite(s.character, p, 'pic') + esc(poseName(s.character, p)), p === s.pose]), 'grid', p => change(x => { x.steps[i].pose = p; })),
   position: (e, s, i) => change(x => { x.steps[i].position = e.dataset.v; }),
   background(e, s, i) {
     const whole = 'scene' in e.dataset, now = whole ? scene().background : s.background;
     const same = !whole && s.type === 'text' ? [['', place(stageAt(i - 1).background, 'wide') + 'Same background', !now]] : [];
-    pop(e, [...same, ...Object.keys(places()).map(id => [id, place(id, 'wide') + esc(places()[id].name), id === now])], 'grid two', id => change(x => { (whole ? x : x.steps[i]).background = id; }));
+    pop(e, [...same, ...Object.keys(places()).map(id => [id, place(id, 'wide') + esc(places()[id].name), id === now])], 'grid two', id => change(x => { (whole ? x : x.steps[i]).background = id; }), 'background');
   },
   addBox: (e, s, i) => addBox(i, s.boxes.length),
   boxMenu(e, s, i) {
@@ -374,12 +608,40 @@ const A = {
   },
   addOption: (e, s, i) => { change(x => x.steps[i].options.push(newOption())); $(`#op${i}-${s.options.length}`).focus(); },
   removeOption: (e, s, i) => { const n = +e.closest('.opt').dataset.n; change(x => x.steps[i].options.splice(n, 1)); },
-  sceneMenu: e => pop(e, [['start', S.project.start === S.cur ? 'The story starts here' : 'Start the story here', S.project.start === S.cur], ...(sceneIds(S).length > 1 ? [['delete', 'Delete this scene']] : [])], '', what => {
-    if (what === 'start') change(() => { S.project.start = S.cur; });
-    else renameScene(S.cur, '');
-  }),
+  sceneMenu(e) {
+    const ch = chapterOf(S.cur), n = ch.scenes.indexOf(S.cur), others = S.project.chapters.filter(c => c !== ch);
+    pop(e, [['start', S.project.start === S.cur ? 'The story starts here' : 'Start the story here', S.project.start === S.cur],
+      ['copy', 'Duplicate this scene'], ...(n ? [['up', 'Move up']] : []), ...(n < ch.scenes.length - 1 ? [['down', 'Move down']] : []),
+      ...(others.length ? [['move', 'Move to another chapter']] : []), ['delete', 'Delete this scene', false, sceneIds(S).length < 2]], '', what => {
+      if (what === 'start') change(() => { S.project.start = S.cur; });
+      if (what === 'delete') renameScene(S.cur, '');
+      if (what === 'copy') copyScene();
+      if (what === 'up' || what === 'down') change(() => { const c = S.project.chapters.find(c => c.id === ch.id).scenes, to = n + (what === 'up' ? -1 : 1); [c[n], c[to]] = [c[to], c[n]]; });
+      if (what === 'move') pop(e, others.map(c => [c.id, esc(c.name)]), '', to => change(() => {
+        for (const c of S.project.chapters) c.scenes = c.scenes.filter(id => id !== S.cur);
+        S.project.chapters.find(c => c.id === to).scenes.push(S.cur);
+        S.project.chapters = S.project.chapters.filter(c => c.scenes.length);
+      }));
+    });
+  },
+  chapterMenu(e) {
+    const all = S.project.chapters, n = all.findIndex(c => c.id === e.dataset.c), ch = all[n];
+    pop(e, [['rename', 'Rename'], ['add', 'Add a scene'], ...(n ? [['up', 'Move up']] : []), ...(n < all.length - 1 ? [['down', 'Move down']] : []),
+      ['delete', `Delete with its ${ch.scenes.length === 1 ? 'scene' : `${ch.scenes.length} scenes`}`, false, all.length < 2]], '', what => {
+      if (what === 'add') return addScene(ch.id);
+      if (what === 'rename') {
+        const name = prompt('New name for this chapter', ch.name);
+        if (name?.trim()) change(() => { S.project.chapters[n].name = name.trim(); });
+      }
+      if (what === 'up' || what === 'down') change(() => { const c = S.project.chapters, to = n + (what === 'up' ? -1 : 1); [c[n], c[to]] = [c[to], c[n]]; });
+      if (what === 'delete' && confirm(`Delete “${ch.name}” and its ${ch.scenes.length} ${ch.scenes.length === 1 ? 'scene' : 'scenes'}? Links to them will carry on to the next step instead. You can undo this.`)) {
+        change(() => { S.project.chapters.splice(n, 1); relink(Object.fromEntries(ch.scenes.map(id => [id, '']))); });
+      }
+    });
+  },
   storyMenu: e => pop(e, [['import', 'Open a story zip'], ['chapter', 'Add a chapter'], ['new', 'Start a new story'], ['sample', 'Open the sample story']], '', what => ({ import: () => $('#file').click(), chapter: addChapter, new: newStory, sample: openSample })[what]()),
   export: exportStory,
+  ...libActions,
   play: () => play(),
   stop: () => stop(),
 };
@@ -392,6 +654,8 @@ const typed = { // (step, value, box or option number)
   prompt: (s, v) => { s.prompt = v; },
   optionText: (s, v, n) => { s.options[n].text = v; },
   value: (s, v) => { s.value = Number(v) || 0; },
+  optionValue: (s, v, n) => { s.options[n].if.value = Number(v) || 0; },
+  jumpValue: (s, v) => { s.if.value = Number(v) || 0; },
   name: (s, v) => { s.name = v; },
 };
 const chosen = {
@@ -399,14 +663,26 @@ const chosen = {
   var: (s, v) => { s.var = v; },
   saveAs: (s, v) => { s.save_as = v; },
   optionTo: (s, v, n) => { s.options[n].to = v; },
-  optionIf: (s, v, n) => {
-    if (!v) delete s.options[n].if;
-    else if (s.options[n].if?.var !== v) s.options[n].if = { var: v, op: '>=', value: 1 };
-  },
+  optionIf: (s, v, n) => setRule(s.options[n], v),
+  optionOp: (s, v, n) => { s.options[n].if.op = v; },
+  jumpIf: (s, v) => setRule(s, v),
+  jumpOp: (s, v) => { s.if.op = v; },
+  jumpTo: (s, v) => { s.to = v; },
+  sound: (s, v) => { s.sound = v; remember('sound', v); },
 };
+function setRule(holder, v) {
+  if (!v) delete holder.if;
+  else if (holder.if?.var !== v) holder.if = { var: v, op: '>=', value: 1 };
+}
 document.addEventListener('input', ev => {
   const e = ev.target, a = e.dataset.a;
   if (e.id === 'find') return drawSide();
+  if (e.id === 'popfind') {
+    const want = e.value.trim().toLowerCase();
+    for (const b of $$('#pop button')) b.hidden = !!want && !b.textContent.toLowerCase().includes(want);
+    return;
+  }
+  if (e.dataset.lib) return libInput(e);
   if (e.id === 'title') { change(s => { s.title = e.value; }, 'title' + S.cur); return drawSide(); }
   if (e.id === 'story') return change(() => { S.project.title = e.value; }, 'story');
   const step = e.closest('.step'), i = +(step?.dataset.i ?? -1), n = +(e.closest('.opt')?.dataset.n ?? e.closest('.tb')?.dataset.k ?? 0);
@@ -419,12 +695,9 @@ document.addEventListener('input', ev => {
   if (e.tagName !== 'SELECT') return;
   let value = e.value;
   if (value === '+new') {
-    const before = S.project;
     value = askVariable();
     if (value === null) return draw();
-    const added = S.project; // put it back so that undo removes the variable too
-    S.project = before;
-    change(s => { S.project.variables = { ...added.variables }; chosen[a](s.steps[i], value, n); });
+    change(s => { S.project.variables[value] ??= 0; chosen[a](s.steps[i], value, n); });
   } else if (a === 'next') change(s => { s.next = value; });
   else if (a === 'music') change(s => { (step ? s.steps[i] : s).music = value; });
   else if (chosen[a]) change(s => chosen[a](s.steps[i], value, n));
@@ -432,6 +705,8 @@ document.addEventListener('input', ev => {
 });
 document.addEventListener('change', async ev => {
   const e = ev.target;
+  if (e.dataset.lib === 'varName') return renameVariable(libSpot(e).id, e.value);
+  if (e.id === 'pick' && e.files.length && picking) { picking([...e.files]); picking = null; return; }
   if (e.id === 'sid') {
     const others = { ...S.scenes };
     delete others[S.cur];
@@ -451,7 +726,8 @@ document.addEventListener('change', async ev => {
 document.addEventListener('click', ev => {
   const pick = ev.target.closest('[data-pick]');
   if (pick) {
-    const { from, then } = popped, i = from.closest('.step')?.dataset.i, k = from.closest('.tb')?.dataset.k;
+    const { from, then, kind } = popped, i = from.closest('.step')?.dataset.i, k = from.closest('.tb')?.dataset.k;
+    remember(kind, pick.dataset.pick);
     closePop();
     then(pick.dataset.pick);
     if (i !== undefined && k === undefined) $(`.step[data-i="${i}"] [data-a="${from.dataset.a}"]`)?.focus({ preventScroll: true });
@@ -483,9 +759,12 @@ document.addEventListener('keydown', ev => {
   }
   if (popped && /^Arrow/.test(ev.key)) {
     ev.preventDefault();
-    const all = [...$('#pop').children], to = all.indexOf(document.activeElement) + (/Down|Right/.test(ev.key) ? 1 : -1);
-    return all[(to + all.length) % all.length].focus();
+    const all = $$('#pop button:not([hidden]):enabled'), to = all.indexOf(document.activeElement) + (/Down|Right/.test(ev.key) ? 1 : -1);
+    return all[(to + all.length) % all.length]?.focus();
   }
+  // Typing in a long list searches it.
+  if (popped && ev.key.length === 1 && !ev.metaKey && !ev.ctrlKey && ev.target.id !== 'popfind') $('#popfind')?.focus();
+  if (popped && ev.key === 'Enter' && ev.target.id === 'popfind') { ev.preventDefault(); return $('#pop button:not([hidden]):enabled')?.click(); }
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z') {
     ev.preventDefault();
     return ev.shiftKey ? A.redo() : A.undo();
@@ -574,7 +853,7 @@ document.addEventListener('pointerup', drop);
 document.addEventListener('pointercancel', drop);
 
 // ---------- playing ----------
-const tune = new Audio();
+const tune = new Audio(), sample = new Audio();
 tune.loop = true;
 let playing = 'none';
 function play() {
@@ -585,6 +864,10 @@ function play() {
 function showPlay(beat) {
   $('#play').innerHTML = `<div class="stage">${stage(player, beat, true)}${beat.type === 'text' ? '<button id="hit" aria-label="Next"></button>' : ''}</div><div class="bar"><button data-a="stop">Close</button><span>Music: ${esc(tuneName(player.music))}</span>${Object.entries(player.vars).map(([k, v]) => `<span>${esc(k)}: ${esc(v)}</span>`).join('')}</div>`;
   $('#play').querySelector('#hit, .opts button, .bar button').focus({ preventScroll: true });
+  for (const id of beat.sounds ?? []) {
+    const url = urls.get(sounds()[id]?.file);
+    if (url) new Audio(url).play().catch(() => {});
+  }
   if (player.music === playing) return;
   playing = player.music;
   tune.pause();
@@ -679,6 +962,9 @@ try {
   await store.open();
   const found = await store.load();
   if (found) {
+    upgrade(found.story);
+    store.prune(usedFiles(found.story.library)).catch(() => {});
+    for (const path of [...found.assets.keys()]) if (!usedFiles(found.story.library).has(path)) found.assets.delete(path);
     S = { ...found.story, cur: found.view.cur ?? found.story.project.start, sel: found.view.sel ?? 0, sub: found.view.sub ?? 0 };
     unexported = !!found.view.unexported;
     setAssets(found.assets);

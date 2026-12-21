@@ -21,7 +21,7 @@ function line(beat, r) {
   return [beat.type, r.scene, r.step, r.box, beat.character ?? '', beat.pose ?? '', beat.text ?? beat.prompt ?? beat.name ?? '',
     (beat.options ?? []).map(o => `${o.index}:${o.text}`).join(';'), r.background, r.music,
     Object.keys(r.cast).sort().map(id => `${id}:${r.cast[id].pose}@${r.cast[id].position}`).join(','),
-    Object.keys(r.vars).sort().map(n => `${n}=${r.vars[n]}`).join(',')].join('|').replaceAll('\n', '\\n');
+    Object.keys(r.vars).sort().map(n => `${n}=${r.vars[n]}`).join(','), (beat.sounds ?? []).join(',')].join('|').replaceAll('\n', '\\n');
 }
 
 function explore(story, inputs = [], out = []) {
