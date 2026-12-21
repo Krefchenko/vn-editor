@@ -12,12 +12,21 @@ const all = request => new Promise((ok, fail) => {
   request.onerror = () => fail(request.error);
 });
 
-export async function open() {
-  const request = indexedDB.open('vn-editor', 2);
-  request.onupgradeneeded = () => {
-    for (const name of ['story', 'scenes', 'assets', 'sync']) if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
-  };
-  db = await all(request);
+const STORES = ['story', 'scenes', 'assets'];
+
+// Opens whatever version is there, and upgrades only if a store is missing. An upgrade waits
+// for every other copy of the editor to let go, so each copy closes its connection when asked.
+export async function open(blocked) {
+  db = await all(indexedDB.open('vn-editor'));
+  if (STORES.some(name => !db.objectStoreNames.contains(name))) {
+    const version = db.version + 1;
+    db.close();
+    const request = indexedDB.open('vn-editor', version);
+    request.onupgradeneeded = () => { for (const name of STORES) if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name); };
+    request.onblocked = blocked;
+    db = await all(request);
+  }
+  db.onversionchange = () => db.close();
   navigator.storage?.persist?.(); // asks the browser not to clear this when space is short
 }
 
@@ -46,14 +55,14 @@ export async function save(story, view) {
   saved = next;
 }
 
-// Sync settings and the last synced state. Opening another story leaves these alone.
+// Sync settings and the last synced state, kept beside the story. Opening another story leaves these alone.
 export async function getSync(key) {
-  return all(db.transaction('sync').objectStore('sync').get(key));
+  return all(db.transaction('story').objectStore('story').get('sync:' + key));
 }
 export async function setSync(key, value) {
-  const tx = db.transaction('sync', 'readwrite');
-  if (value === undefined || value === null) tx.objectStore('sync').delete(key);
-  else tx.objectStore('sync').put(value, key);
+  const tx = db.transaction('story', 'readwrite');
+  if (value === undefined || value === null) tx.objectStore('story').delete('sync:' + key);
+  else tx.objectStore('story').put(value, 'sync:' + key);
   await done(tx);
 }
 
@@ -72,7 +81,7 @@ export async function prune(keep) {
 
 export async function replaceAll(story, assets, view) {
   const tx = db.transaction(['story', 'scenes', 'assets'], 'readwrite');
-  for (const name of ['story', 'scenes', 'assets']) tx.objectStore(name).clear();
+  for (const name of ['scenes', 'assets']) tx.objectStore(name).clear();
   tx.objectStore('story').put(story.project, 'project');
   tx.objectStore('story').put(story.library, 'library');
   tx.objectStore('story').put(view, 'view');

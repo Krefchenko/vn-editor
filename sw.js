@@ -1,6 +1,6 @@
 // Keeps a copy of the editor on the iPad so it opens without internet.
 // Change VERSION whenever any file below changes, or iPads keep the old one.
-const VERSION = 'vn-editor-3';
+const VERSION = 'vn-editor-4';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'runner.js', 'store.js', 'story.js', 'sync.js', 'zip.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'sample-story.zip'];
 
 self.addEventListener('install', e => e.waitUntil(
