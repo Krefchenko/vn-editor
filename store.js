@@ -13,11 +13,9 @@ const all = request => new Promise((ok, fail) => {
 });
 
 export async function open() {
-  const request = indexedDB.open('vn-editor', 1);
+  const request = indexedDB.open('vn-editor', 2);
   request.onupgradeneeded = () => {
-    request.result.createObjectStore('story');
-    request.result.createObjectStore('scenes');
-    request.result.createObjectStore('assets');
+    for (const name of ['story', 'scenes', 'assets', 'sync']) if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
   };
   db = await all(request);
   navigator.storage?.persist?.(); // asks the browser not to clear this when space is short
@@ -46,6 +44,17 @@ export async function save(story, view) {
   for (const id in saved.scenes) if (!story.scenes[id]) scenes.delete(id);
   await done(tx);
   saved = next;
+}
+
+// Sync settings and the last synced state. Opening another story leaves these alone.
+export async function getSync(key) {
+  return all(db.transaction('sync').objectStore('sync').get(key));
+}
+export async function setSync(key, value) {
+  const tx = db.transaction('sync', 'readwrite');
+  if (value === undefined || value === null) tx.objectStore('sync').delete(key);
+  else tx.objectStore('sync').put(value, key);
+  await done(tx);
 }
 
 export async function putAsset(path, data) {

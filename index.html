@@ -20,7 +20,7 @@
 <input id="find" type="search" placeholder="Search scenes" aria-label="Search scenes and dialogue">
 <div id="scenes"></div>
 <button class="out" data-a="addScene">Add scene</button>
-<div class="row"><button class="pri" data-a="export">Export</button><button class="ic out dots" data-a="storyMenu" aria-label="Story options"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button></div>
+<div class="row"><div id="actions"></div><button class="ic out dots" data-a="storyMenu" aria-label="Story options"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button></div>
 <small id="backup"></small>
 </nav>
 <header>
@@ -49,6 +49,7 @@
 </div>
 <p id="notice" role="alert" hidden></p>
 <div id="pop"></div>
+<dialog id="dlg" aria-live="polite"></dialog>
 <div id="play" role="dialog" aria-label="Story preview"></div>
 <input id="file" type="file" accept=".zip,application/zip" hidden>
 <input id="pick" type="file" hidden>

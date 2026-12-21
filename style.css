@@ -125,6 +125,18 @@ header{padding:8px 10px;gap:4px}#title{font-size:18px;order:-1;flex-basis:calc(1
 }
 #notice{position:fixed;z-index:40;left:16px;right:16px;bottom:16px;margin:auto;max-width:640px;padding:14px 18px;border-radius:14px;background:var(--bad);color:var(--bg);font-weight:700}
 #scenes p{padding:8px}
+#actions{flex:1;display:flex}#actions .pri{flex:1;padding:0 8px}
+#dlg{border:0;border-radius:20px;padding:0;width:min(520px,calc(100% - 24px));max-height:calc(var(--h) - 24px);background:var(--card);color:var(--ink);box-shadow:0 20px 60px #2b183060;display:none;flex-direction:column}
+#dlg[open]{display:flex}#dlg.wide{width:min(900px,calc(100% - 24px))}#dlg::backdrop{background:#2b183080}
+#dlg .dbody{padding:22px 22px 8px;overflow:auto;display:grid;gap:10px}#dlg h2{font-size:21px;font-weight:900}#dlg h3{font-size:15px;font-weight:900;margin-top:4px}
+#dlg .btns{display:flex;flex-wrap:wrap;gap:8px;padding:12px 22px 20px;justify-content:flex-end}#dlg .btns button{font-weight:700}
+#dlg label{display:grid;gap:4px;font-size:14px;font-weight:700}#dlg .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#dlg .hint{font-size:14px;color:var(--soft)}#dlg .hint a{color:var(--act);font-weight:700}#dlg .bad{color:var(--bad);font-weight:700}
+#dlg ul{margin:0;padding-left:20px}#dlg table{border-collapse:collapse;font-size:14px}#dlg td,#dlg th{border-top:1.5px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.versions{display:grid;grid-template-columns:1fr 1fr;gap:12px}.versions section{background:var(--tint);border-radius:12px;padding:10px;min-height:0}
+.versions ol{list-style:none;margin:6px 0 0;padding:0;font-size:14px;display:grid;gap:3px}.versions li{padding:2px 6px;border-radius:6px}.versions .diff{background:light-dark(#ffe08a,#6b5310)}
+.versions img{width:100%;border-radius:8px}.versions audio{width:100%}
+@media(max-width:600px){.versions{grid-template-columns:1fr}#dlg .two{grid-template-columns:1fr}}
 .ch{display:flex;align-items:end;justify-content:space-between}.ch h2{flex:1}.ch .ic{min-height:36px;height:36px;color:var(--soft)}
 .hit{display:block;width:calc(100% - 18px);margin-left:18px;min-height:34px;text-align:left;font-size:13px;font-weight:500;line-height:1.25;padding:4px 8px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hit:hover,.sc:hover{background:var(--tint)}.sc[aria-current=true]:hover{background:var(--ink)}#scenes .more{display:block;padding:0 0 4px 26px;color:var(--soft)}

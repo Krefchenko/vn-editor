@@ -1,4 +1,5 @@
 import { Runner } from './runner.js';
+import { GitHub, sync, SyncError } from './sync.js';
 import * as store from './store.js';
 import { clone, fromZip, issues, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, FORMAT } from './story.js';
 
@@ -14,7 +15,7 @@ const TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg:
 
 // S is the story plus where the writer is in it. Scenes and the project are replaced on
 // every change, never edited in place, so undo can simply keep the old ones.
-let S, assets = new Map(), urls = new Map(), unexported = false;
+let S, assets = new Map(), urls = new Map(), unexported = false, unsynced = false;
 let mode = 'edit', libTab = 'characters', past = [], future = [], lastKey = '', lastTime = 0, player = null, popped = null;
 // Recently picked characters and backgrounds come first in pickers.
 const recent = JSON.parse(localStorage.getItem('vn-recent') ?? '{}');
@@ -38,7 +39,7 @@ function change(edit, key = '') {
     past.push({ ...S });
     if (past.length > 200) past.shift();
   }
-  lastKey = key; lastTime = now; future = []; unexported = true;
+  lastKey = key; lastTime = now; future = []; unexported = unsynced = true;
   S = { ...S, project: clone(S.project), scenes: { ...S.scenes, [S.cur]: clone(scene()) } };
   edit(scene());
   save();
@@ -48,12 +49,12 @@ function travel(from, to) {
   if (!from.length) return;
   to.push({ ...S });
   S = { ...from.pop() };
-  lastKey = ''; unexported = true;
+  lastKey = ''; unexported = unsynced = true;
   save(); draw();
 }
 
 let saveTimer, saving = Promise.resolve();
-const viewState = () => ({ cur: S.cur, sel: S.sel, sub: S.sub, unexported });
+const viewState = () => ({ cur: S.cur, sel: S.sel, sub: S.sub, unexported, unsynced });
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 250);
@@ -174,7 +175,10 @@ function refresh() {
   $('#undo').disabled = !past.length;
   $('#redo').disabled = !future.length;
   $('#where').innerHTML = `<span>Step ${Math.min(S.sel + 1, s.steps.length)} of ${s.steps.length}${now?.type === 'text' ? `, text ${S.sub + 1} of ${now.boxes.length}` : ''}</span><span>Music: ${esc(tuneName(look.music))}</span>`;
-  $('#backup').textContent = unexported ? 'You have changes that aren’t exported yet.' : 'Everything is exported.';
+  $('#backup').textContent = syncStatus();
+  $('#actions').innerHTML = syncConf
+    ? `<button class="pri" data-a="sync">${syncing ? 'Syncing…' : 'Sync'}</button>`
+    : '<button class="pri" data-a="export">Export</button>';
   $$('.step').forEach(e => e.classList.toggle('on', +e.dataset.i === S.sel));
   $$('.tb').forEach(e => e.classList.toggle('on', +e.dataset.k === S.sub && +e.closest('.step').dataset.i === S.sel));
 }
@@ -639,7 +643,9 @@ const A = {
       }
     });
   },
-  storyMenu: e => pop(e, [['import', 'Open a story zip'], ['chapter', 'Add a chapter'], ['new', 'Start a new story'], ['sample', 'Open the sample story']], '', what => ({ import: () => $('#file').click(), chapter: addChapter, new: newStory, sample: openSample })[what]()),
+  storyMenu: e => pop(e, [['chapter', 'Add a chapter'], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []), ['import', 'Open a story zip'], ['new', 'Start a new story'], ['sample', 'Open the sample story']], '',
+    what => ({ import: () => $('#file').click(), chapter: addChapter, new: newStory, sample: openSample, sync: () => syncSettings(), export: exportStory })[what]()),
+  sync: () => runSync(),
   export: exportStory,
   ...libActions,
   play: () => play(),
@@ -724,6 +730,11 @@ document.addEventListener('change', async ev => {
 
 // ---------- taps and keys ----------
 document.addEventListener('click', ev => {
+  if (ev.target.closest('#dlg')) {
+    const b = ev.target.closest('[data-dlg]');
+    if (b) reply(b.dataset.dlg);
+    return;
+  }
   const pick = ev.target.closest('[data-pick]');
   if (pick) {
     const { from, then, kind } = popped, i = from.closest('.step')?.dataset.i, k = from.closest('.tb')?.dataset.k;
@@ -751,6 +762,10 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('focusin', ev => follow(ev.target));
 document.addEventListener('keydown', ev => {
+  if ($('#dlg').open) {
+    if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); $('#dlg .btns .pri')?.click(); }
+    return;
+  }
   if (ev.key === 'Escape') {
     if (popped) { const { from } = popped; closePop(); from.focus(); }
     else if (player) stop();
@@ -911,9 +926,12 @@ async function replaceStory(story, files) {
   await saving;
   clearTimeout(saveTimer);
   const next = { ...story, cur: story.project.start, sel: 0, sub: 0 };
-  await store.replaceAll(story, files, { cur: next.cur, sel: 0, sub: 0, unexported: false });
+  await store.replaceAll(story, files, { cur: next.cur, sel: 0, sub: 0, unexported: false, unsynced: true });
+  // Another story: the next sync asks which story to keep.
+  syncBase = null;
+  await store.setSync('base', null);
   S = next;
-  past = []; future = []; unexported = false; mode = 'edit';
+  past = []; future = []; unexported = false; unsynced = true; mode = 'edit';
   setAssets(files);
   $('#app').classList.remove('drawer');
   notice('');
@@ -950,6 +968,150 @@ function addChapter() {
   past.at(-1).project = before;
 }
 
+// ---------- syncing with GitHub ----------
+let syncConf = null, syncBase = null, lastSync = 0, syncing = false, answer = null;
+const API = () => localStorage.getItem('vn-github-api') || undefined; // lets tests use a stand-in for GitHub
+const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=VN%20editor&description=Lets%20the%20visual%20novel%20editor%20sync%20one%20story%20repository&expires_in=90&contents=write';
+
+// A window that asks something. Resolves to the value of the button pressed, or null for Escape.
+function dialog(html, buttons = [], cls = '') {
+  const d = $('#dlg');
+  d.className = cls;
+  d.innerHTML = `<div class="dbody">${html}</div>${buttons.length ? `<div class="btns">${buttons.map(([v, t, c]) => `<button data-dlg="${esc(v)}" class="${c ?? 'out'}">${t}</button>`).join('')}</div>` : ''}`;
+  if (!d.open) d.showModal();
+  (d.querySelector('input') ?? d.querySelector('.btns .pri') ?? d.querySelector('.btns button'))?.focus();
+  return new Promise(done => { answer = done; });
+}
+function closeDialog() {
+  answer = null;
+  if ($('#dlg').open) $('#dlg').close();
+}
+function reply(value) {
+  const done = answer;
+  answer = null;
+  done?.(value);
+}
+
+const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }); };
+function syncStatus() {
+  if (!syncConf) return unexported ? 'You have changes that aren’t exported yet.' : 'Everything is exported.';
+  if (!syncBase) return 'Not synced with GitHub yet.';
+  return unsynced ? `Changes since ${ago(lastSync)} aren’t synced yet.` : `Synced ${ago(lastSync)}.`;
+}
+
+async function syncSettings(problem = '', draft = null) {
+  const c = draft ?? syncConf ?? { repo: '', branch: 'main', folder: 'story' };
+  const choice = await dialog(`<h2>Sync with GitHub</h2>
+    <p>Keeps this story in a private GitHub repository, so it reaches your PC and has a full history.</p>
+    <label>Repository<input id="gh-repo" value="${esc(c.repo)}" placeholder="your-name/your-game" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <div class="two"><label>Branch<input id="gh-branch" value="${esc(c.branch)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label>Story folder<input id="gh-folder" value="${esc(c.folder)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>
+    <label>Access token<input id="gh-token" type="password" autocomplete="off" placeholder="${syncConf ? 'Leave empty to keep the current one' : 'github_pat_…'}"></label>
+    <p class="hint">Use a fine-grained token that can reach only this repository, with “Contents: Read and write”. It’s kept on this device only. <a href="${TOKEN_URL}" target="_blank" rel="noopener">Make one on GitHub</a></p>
+    ${problem ? `<p class="bad" role="alert">${esc(problem)}</p>` : ''}`,
+  [['save', syncConf ? 'Save and sync' : 'Connect and sync', 'pri'], ...(syncConf ? [['off', 'Disconnect']] : []), ['', 'Cancel']], 'form');
+  const read = id => $('#' + id)?.value.trim() ?? '';
+  const conf = { repo: read('gh-repo').replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, ''), branch: read('gh-branch') || 'main', folder: read('gh-folder').replace(/^\/+|\/+$/g, ''), token: read('gh-token') || syncConf?.token || '', api: API() };
+  if (choice === 'off') {
+    syncConf = syncBase = null;
+    await store.setSync('conf', null); await store.setSync('base', null);
+    closeDialog(); refresh();
+    return;
+  }
+  if (choice !== 'save') return closeDialog();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(conf.repo)) return syncSettings('Enter the repository as owner/name, such as your-name/your-game.', conf);
+  if (!conf.token) return syncSettings('Enter an access token.', conf);
+  dialog('<h2>Checking…</h2><p>Asking GitHub about the repository.</p>');
+  try { await new GitHub(conf).check(); } catch (e) { return syncSettings(e.message, conf); }
+  // A different repository or folder means starting afresh.
+  if (syncConf && (syncConf.repo !== conf.repo || syncConf.branch !== conf.branch || syncConf.folder !== conf.folder)) { syncBase = null; await store.setSync('base', null); }
+  syncConf = conf;
+  await store.setSync('conf', conf);
+  runSync();
+}
+
+// How a scene reads, for comparing two versions of it.
+function scriptOf(scene) {
+  const say = s => {
+    if (s.type === 'text') return s.boxes.map(b => `${personName(s.character)}: ${b.text}`);
+    if (s.type === 'choice') return [`Choice: ${s.prompt}`, ...s.options.map(o => `→ ${o.text}${o.to ? ` (to ${sceneName(o.to)})` : ''}`)];
+    return [`[${{ background: () => `Background: ${places()[s.background]?.name ?? s.background}`, show: () => `${personName(s.character)} appears`, hide: () => `${personName(s.character)} leaves`,
+      set: () => `${s.op === 'set' ? 'Set' : 'Add'} ${s.value} ${s.op === 'set' ? 'as' : 'to'} ${s.var}`, if: () => `Jump to ${sceneName(s.to)}`, sound: () => `Sound: ${sounds()[s.sound]?.name ?? s.sound}`, event: () => `Gameplay: ${s.name}` }[s.type]?.() ?? s.type}]`];
+  };
+  return [`# ${scene.title || scene.id}`, ...scene.steps.flatMap(say)];
+}
+// "characters › ren › name" in words.
+function fieldName(file, path) {
+  const [a, b, c, d, e] = path, lib = S.library, cap = t => t[0].toUpperCase() + t.slice(1);
+  if (file === 'project') {
+    if (a === 'title') return 'Story title';
+    if (a === 'start') return 'First scene';
+    if (a === 'variables') return b ? `Starting value of ${b}` : 'Variables';
+    if (a === 'chapters') return !b ? 'Chapters' : `Chapter “${S.project.chapters.find(x => x.id === b)?.name ?? b}”${c === 'name' ? ': name' : c === 'scenes' ? ': its scenes' : ''}`;
+  } else if (a in lib) {
+    const word = { characters: 'Character', backgrounds: 'Background', music: 'Music', sounds: 'Sound' }[a] ?? cap(a), named = lib[a]?.[b]?.name ?? b;
+    if (!b) return cap(a);
+    if (c === 'poses') return `${named}’s pose “${lib[a]?.[b]?.poses?.[d]?.name ?? d}”${e ? `: ${e === 'image' ? 'picture' : e}` : ''}`;
+    return `${word} “${named}”${c ? `: ${{ name: 'name', color: 'name tag colour', image: 'picture', file: 'file' }[c] ?? c}` : ''}`;
+  }
+  return path.join(' › ') || file;
+}
+const short = v => v === undefined ? '(removed)' : typeof v === 'string' ? v : JSON.stringify(v).slice(0, 80);
+const objectUrl = (bytes, path) => URL.createObjectURL(new Blob([bytes], { type: TYPES[path.split('.').pop()] ?? '' }));
+
+async function askSync(q) {
+  const cancel = ['', 'Stop syncing'];
+  if (q.type === 'first') return dialog(`<h2>GitHub already has “${esc(q.title)}”</h2>
+    <p>It has ${q.scenes} ${q.scenes === 1 ? 'scene' : 'scenes'}. This is the first sync for the story on this device, so choose which story both places keep.</p>
+    <p class="hint">Using GitHub’s replaces the story on this device${unexported ? ', including changes you haven’t exported: export first if you want them' : ''}. Using this device’s replaces the story on GitHub, though GitHub’s history keeps the old one.</p>`,
+  [['download', 'Use GitHub’s story here', 'pri'], ['upload', 'Send this device’s story'], cancel]);
+  if (q.type === 'scene') {
+    const a = scriptOf(q.mine), b = scriptOf(q.theirs), col = (lines, other) => `<ol>${lines.map(l => `<li${other.includes(l) ? '' : ' class="diff"'}>${esc(l)}</li>`).join('')}</ol>`;
+    return dialog(`<h2>“${esc(q.mine.title || q.id)}” changed in both places</h2><p>Lines that differ are marked. Keeping both adds GitHub’s version as a new scene after this one.</p>
+      <div class="versions"><section><h3>This device</h3>${col(a, b)}</section><section><h3>GitHub</h3>${col(b, a)}</section></div>`,
+    [['both', 'Keep both', 'pri'], ['mine', 'Keep this device’s'], ['theirs', 'Keep GitHub’s'], cancel], 'wide');
+  }
+  if (q.type === 'fields') {
+    return dialog(`<h2>${q.file === 'project' ? 'Story settings' : 'The library'} changed in both places</h2><p>Everything else was merged. These were changed differently:</p>
+      <table><tr><th></th><th>This device</th><th>GitHub</th></tr>${q.conflicts.map(c => `<tr><th>${esc(fieldName(q.file, c.path))}</th><td>${esc(short(c.mine))}</td><td>${esc(short(c.theirs))}</td></tr>`).join('')}</table>`,
+    [['mine', 'Keep this device’s', 'pri'], ['theirs', 'Keep GitHub’s'], cancel], 'wide');
+  }
+  if (q.type === 'file') {
+    const audio = /^audio\//.test(q.path), show = bytes => audio ? `<audio controls src="${objectUrl(bytes, q.path)}"></audio>` : `<img src="${objectUrl(bytes, q.path)}" alt="">`;
+    return dialog(`<h2>${esc(q.path.split('/').pop())} was replaced in both places</h2><div class="versions"><section><h3>This device</h3>${show(q.mine)}</section><section><h3>GitHub</h3>${show(q.theirs)}</section></div>`,
+      [['mine', 'Keep this device’s', 'pri'], ['theirs', 'Keep GitHub’s'], cancel], 'wide');
+  }
+}
+
+async function runSync() {
+  if (syncing) return;
+  if (!syncConf) return syncSettings();
+  syncing = true;
+  const busy = () => dialog('<h2>Syncing…</h2><p>Comparing this device’s story with GitHub’s.</p>');
+  busy();
+  try {
+    await saveNow();
+    const out = await sync(new GitHub(syncConf), syncConf.folder, { project: S.project, library: S.library, scenes: S.scenes }, assets, syncBase,
+      async q => { const a = await askSync(q); busy(); return a; });
+    if (!out) { closeDialog(); return notice('Syncing stopped. Nothing was changed.'); }
+    for (const [path, data] of out.files) await addAsset(path, data);
+    S = { ...out.story, cur: out.story.scenes[S.cur] ? S.cur : out.story.project.start, sel: S.sel, sub: S.sub };
+    past = []; future = [];
+    syncBase = out.base; lastSync = Date.now(); unsynced = false;
+    await store.setSync('base', syncBase); await store.setSync('last', lastSync);
+    await saveNow(); draw(); notice('');
+    const r = out.report, list = (title, items) => items.length ? `<h3>${title}</h3><ul>${items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+    const nothing = !r.got.length && !r.sent.length && !r.both.length && !r.notes.length;
+    await dialog(`<h2>${nothing ? 'Already in sync' : 'Synced'}</h2>${nothing ? '<p>This device and GitHub have the same story.</p>' : ''}${list('From GitHub', r.got)}${list('Sent to GitHub', r.sent)}${list('Kept both versions', r.both)}${list('Good to know', r.notes)}`, [['ok', 'Done', 'pri']]);
+    closeDialog();
+  } catch (e) {
+    await dialog(`<h2>Not synced</h2><p>${esc(e instanceof SyncError ? e.message : `Something went wrong (${e.message}). Your work is safe on this device.`)}</p>`, [['settings', 'Sync settings'], ['ok', 'OK', 'pri']]).then(a => a === 'settings' ? syncSettings() : closeDialog());
+  } finally {
+    syncing = false;
+    refresh();
+  }
+}
+
 // ---------- starting up ----------
 // Keep the app above the iPad's on-screen keyboard.
 const fit = () => document.documentElement.style.setProperty('--h', `${visualViewport.height}px`);
@@ -960,6 +1122,8 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 
 try {
   await store.open();
+  [syncConf, syncBase, lastSync] = await Promise.all(['conf', 'base', 'last'].map(store.getSync));
+  syncConf ??= null; syncBase ??= null; lastSync ??= 0;
   const found = await store.load();
   if (found) {
     upgrade(found.story);
@@ -967,6 +1131,7 @@ try {
     for (const path of [...found.assets.keys()]) if (!usedFiles(found.story.library).has(path)) found.assets.delete(path);
     S = { ...found.story, cur: found.view.cur ?? found.story.project.start, sel: found.view.sel ?? 0, sub: found.view.sub ?? 0 };
     unexported = !!found.view.unexported;
+    unsynced = found.view.unsynced ?? true;
     setAssets(found.assets);
     draw();
     $('.step.on')?.scrollIntoView({ block: 'nearest' });

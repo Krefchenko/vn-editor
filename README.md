@@ -4,7 +4,7 @@ A writing app for visual novels, made for the iPad. It runs in the browser, work
 
 Open the site in Safari, then choose Share, Add to Home Screen.
 
-Stories stay on the device they are written on. Nothing is sent anywhere, and this repository holds only the app and a sample story.
+Stories stay on the device they are written on, unless you set up sync with your own GitHub repository. The access token is kept on the device only. This repository holds only the app and a sample story.
 
 When any app file changes, change `VERSION` in `sw.js` too, or devices keep using their saved copy.
 
