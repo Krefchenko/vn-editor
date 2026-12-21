@@ -1121,7 +1121,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && S) 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 
 try {
+  const stuck = setTimeout(() => notice('The editor is waiting for its storage. Close any other copies of it (other tabs or windows), or close the app fully and open it again.'), 5000);
   await store.open(() => notice('Close any other copies of the editor (in other tabs or windows) so this one can start.'));
+  clearTimeout(stuck);
   [syncConf, syncBase, lastSync] = await Promise.all(['conf', 'base', 'last'].map(store.getSync));
   syncConf ??= null; syncBase ??= null; lastSync ??= 0;
   const found = await store.load();
