@@ -1,0 +1,21 @@
+/* My stories: the shelf of cards, shown over the editor. Colours come from style.css. */
+#shelf{position:fixed;inset:0;z-index:30;background:var(--bg);color:var(--ink);overflow:auto;display:flex;flex-direction:column;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#shelf header{display:flex;align-items:center;gap:8px;padding:14px 20px;border-bottom:1.5px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:1}
+#shelf h2{flex:1;font-size:24px;font-weight:900}
+#shelf .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;padding:18px 20px;align-content:start;flex:1}
+#shelf .card{background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
+#shelf .open{display:flex;gap:12px;align-items:center;text-align:left;padding:0;min-height:44px;width:100%}
+#shelf .thumb{flex:none;width:96px;height:72px;border-radius:12px;overflow:hidden;background:var(--tint)}
+#shelf .thumb img{width:100%;height:100%;object-fit:cover}
+#shelf .thumb i{display:block;width:100%;height:100%;background:var(--line)}
+#shelf .text{display:grid;gap:2px;min-width:0}
+#shelf .text b{font-size:18px;font-weight:900;overflow-wrap:anywhere}
+#shelf .text small{font-size:14px;color:var(--soft);font-weight:700}
+#shelf .text em{font-style:normal;font-size:13px;font-weight:900;color:var(--act)}
+#shelf .acts{display:flex;flex-wrap:wrap;gap:6px}
+#shelf .acts button{background:var(--tint);font-weight:700;font-size:14px;padding:0 12px}
+#shelf footer{display:flex;flex-wrap:wrap;gap:10px;padding:14px 20px 20px;border-top:1.5px solid var(--line);position:sticky;bottom:0;background:var(--bg)}
+#shelf footer button{font-weight:700}
+#side .row>input{flex:1}
+#side .row>button{flex:none}

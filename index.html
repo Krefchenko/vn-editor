@@ -12,15 +12,21 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="maker.css">
+<link rel="stylesheet" href="readthrough.css">
+<link rel="stylesheet" href="versions.css">
+<link rel="stylesheet" href="shelf.css">
+<link rel="stylesheet" href="scriptview.css">
+<link rel="stylesheet" href="notes.css">
 </head>
 <body>
 <div id="app">
 <nav id="side" aria-label="Scenes">
-<input id="story" aria-label="Story title">
+<div class="row"><input id="story" aria-label="Story title"><button class="ic out" data-a="shelf" aria-label="My stories" title="My stories"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></button></div>
 <input id="find" type="search" placeholder="Search scenes" aria-label="Search scenes and dialogue">
 <div id="scenes"></div>
 <button class="out" data-a="addScene">Add scene</button>
-<div class="row"><div id="actions"></div><button class="ic out dots" data-a="storyMenu" aria-label="Story options"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button></div>
+<div class="row"><div id="actions"></div><button class="ic out dots" data-a="storyMenu" aria-label="Story menu"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button></div>
 <small id="backup"></small>
 </nav>
 <header>
@@ -36,19 +42,23 @@
 <button class="out" data-a="addStep" data-v="choice">Choice</button>
 <button class="out" data-a="addStep" data-v="background">Background</button>
 <button class="out" data-a="addStep" data-v="show">Show</button>
-<button class="out" data-a="addStep" data-v="hide">Exit</button>
+<button class="out" data-a="addStep" data-v="hide">Hide</button>
 <button class="out" data-a="addStep" data-v="sound">Sound</button>
+<button class="out" data-a="addStep" data-v="wait">Pause</button>
+<button class="out" data-a="addStep" data-v="effect">Effect</button>
+<button class="out" data-a="addStep" data-v="ask">Ask</button>
 <button class="out" data-a="addStep" data-v="set">Variable</button>
 <button class="out" data-a="addStep" data-v="if">Jump</button>
 <button class="out" data-a="addStep" data-v="event">Gameplay</button>
 </div></div></main>
 <aside id="prev" aria-label="Preview"><div id="stage" class="stage"></div>
-<div id="pside"><button class="pri" data-a="play">Play from here</button><div id="where"></div>
-<p id="tip">With a keyboard: Return adds a text box to the group. Return on an empty one starts a new group. Option or Alt with a number switches the speaker. Pasted lines such as “Mia: Hello” are grouped by speaker.</p></div></aside>
+<div id="pside"><div class="pair"><button class="pri" data-a="play">Play from here</button><button class="out" data-a="play" data-start>Play from the start</button></div><div id="where"></div>
+<p id="tip"><span id="tiptext">Return adds a text box to the group.</span> <button data-a="help">How to write a story</button></p></div></aside>
 <section id="wide"></section>
 </div>
 <p id="notice" role="alert" hidden></p>
 <div id="pop"></div>
+<section id="shelf" role="dialog" aria-modal="true" aria-label="My stories" hidden></section>
 <dialog id="dlg" aria-live="polite"></dialog>
 <div id="play" role="dialog" aria-label="Story preview"></div>
 <input id="file" type="file" accept=".zip,application/zip" hidden>

@@ -1,0 +1,24 @@
+/* The maker dialogs for placeholder characters and backgrounds. They sit in the page’s #dlg window. */
+#dlg.mk{width:min(920px,calc(100% - 24px))}
+#dlg .mk-body{display:flex;flex-direction:column;gap:12px;overflow:hidden;padding-bottom:4px}
+#dlg .mk-head{display:flex;gap:10px;align-items:center}
+#dlg .mk-head h2{flex:1;font-size:21px;font-weight:900}
+#dlg .mk-name{flex:1;min-height:44px;font-size:19px;font-weight:700}
+.mk-main{display:grid;grid-template-columns:minmax(200px,.8fr) minmax(0,1.4fr);gap:16px;height:min(54vh,440px)}
+.mk-main.wide-stage{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+.mk-stage{position:relative;min-height:0;background:var(--tint);border-radius:16px}
+.mk-stage img{position:absolute;inset:10px;width:calc(100% - 20px);height:calc(100% - 20px);object-fit:contain}
+.mk-scroll{overflow:auto;min-height:0;display:grid;gap:14px;align-content:start;padding-right:4px}
+#dlg .mk-scroll h3{font-size:15px;font-weight:900;margin:0 0 6px}
+.mk-swatches{display:flex;flex-wrap:wrap;gap:8px}
+.mk-sw{width:44px;height:44px;min-height:44px;border-radius:50%;border:2px solid var(--card);box-shadow:0 0 0 1.5px var(--line);padding:0}
+.mk-sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--act)}
+.mk-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
+.mk-tile{display:grid;gap:4px;justify-items:center;align-content:start;min-height:44px;padding:6px;border:1.5px solid var(--line);border-radius:14px;background:var(--card);font-weight:700;font-size:14px;color:var(--ink)}
+.mk-tile img{width:100%;height:auto;border-radius:10px;background:var(--tint)}
+.mk-tile[aria-pressed=true]{border-color:var(--act);box-shadow:0 0 0 1.5px var(--act)}
+.mk-poses{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}
+.mk-poses .mk-tile{font-size:13px;padding:4px}
+.mk-poses .mk-tile img{max-height:112px;object-fit:contain}
+#dlg .mk-note{min-height:0;margin:0;color:var(--bad);font-weight:700}
+@media(max-width:600px){.mk-main,.mk-main.wide-stage{grid-template-columns:minmax(0,1fr);height:auto}.mk-stage{height:220px}.mk-scroll{max-height:320px}.mk-poses{grid-template-columns:repeat(4,minmax(0,1fr))}}

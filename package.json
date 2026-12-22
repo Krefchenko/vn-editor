@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "sample": "node tools/build-sample.mjs",
-    "start": "node tools/serve.mjs"
+    "start": "node tools/serve.mjs",
+    "test": "node --test"
   }
 }

@@ -1,0 +1,68 @@
+/* Read it through (readthrough.js) and the find and replace dialog (replace.js). Colours are the variables in style.css. */
+
+#read{position:fixed;inset:0;z-index:30;overflow:auto;background:var(--bg);color:var(--ink);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#read .rd-tools{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;background:var(--card);border-bottom:1.5px solid var(--line)}
+#read .rd-tools .seg{max-width:100%}
+#read .rd-tools .seg button{min-height:40px;padding:0 12px;white-space:normal;line-height:1.2}
+#read .rd-tools [data-rd=close]{margin-left:auto}
+#read .rd-tools select{width:auto;min-width:160px;font-weight:700}
+#read .rd-spacer{flex:1 1 0}
+#read .rd-tools .out,#read .rd-tools .pri{min-height:44px}
+.rd-page{max-width:36em;margin:0 auto;padding:28px 20px 96px;font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;font-size:19px;line-height:1.6}
+#read[data-size=small] .rd-page{font-size:16px}
+#read[data-size=large] .rd-page{font-size:23px}
+.rd-page h1{font-size:1.9em;line-height:1.2;margin:0 0 .4em}
+.rd-chapter{font-size:1.45em;line-height:1.25;margin:2.2em 0 .5em}
+.rd-scene{font-size:1.05em;font-style:italic;color:var(--soft);margin:1.5em 0 .5em}
+.rd-line{margin:0 0 .7em}
+.rd-go{display:block;width:100%;min-height:44px;padding:4px 0;border-radius:8px;text-align:left;font:inherit;line-height:inherit;color:inherit;white-space:normal;overflow-wrap:anywhere}
+.rd-who{font-weight:700}
+.rd-ctx{color:var(--soft);font-size:.9em}
+.rd-no{display:inline-block;margin-right:.6em;font:700 .68em/1 ui-rounded,system-ui,sans-serif;color:var(--soft);letter-spacing:.02em;vertical-align:.1em}
+.rd-choice{margin:.9em 0 1.1em}
+.rd-prompt{font-weight:700}
+.rd-choice ul{margin:.1em 0 0 1.6em;padding:0;list-style:disc}
+.rd-choice li .rd-go{min-height:44px}
+.rd-choice small{color:var(--soft);font-size:.8em}
+.rd-note{margin:.1em 0 .7em;font:600 .78em/1.4 ui-rounded,system-ui,sans-serif;color:var(--soft)}
+.rd-note .rd-go{min-height:36px;padding:2px 0}
+
+/* Find and replace */
+#dlg.find .fr-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#dlg.find .fr-switches{display:flex;flex-wrap:wrap;gap:6px 22px}
+#dlg.find .fr-switches label{display:flex;align-items:center;gap:10px;min-height:44px;font-size:16px}
+#dlg.find .fr-switches input{width:24px;height:24px;margin:0;accent-color:var(--act)}
+#dlg.find .fr-group{display:grid;gap:6px;content-visibility:auto;contain-intrinsic-size:auto 240px}
+#dlg.find .fr-group h3{margin-top:10px}
+#dlg.find .fr-hit{display:flex;align-items:stretch;gap:4px}
+#dlg.find .fr-tick{flex:none;width:44px;min-height:44px;display:grid;place-items:center;margin:0}
+#dlg.find .fr-tick input{width:22px;height:22px;margin:0;accent-color:var(--act)}
+#dlg.find .fr-open{flex:1;min-width:0;display:block;padding:8px 10px;text-align:left;font-weight:500;line-height:1.4;background:var(--tint);border-radius:12px;overflow-wrap:break-word;white-space:normal}
+#dlg.find .fr-who{display:block;font-size:13px;font-weight:700;color:var(--soft)}
+#dlg.find .fr-open mark{background:var(--act);color:var(--onact);border-radius:4px;padding:0 2px}
+#dlg.find .fr-go{background:var(--act);color:var(--onact);font-weight:700;padding:0 18px}
+
+@media(max-width:600px){#dlg.find .fr-fields{grid-template-columns:1fr}}
+
+@media(max-width:600px){#read .rd-tools{position:static}}
+
+@media print{
+  @page{margin:22mm 24mm}
+  body>:not(#read){display:none!important}
+  html,body{height:auto;overflow:visible;background:#fff}
+  #read{position:static;inset:auto;overflow:visible;padding:0;color-scheme:light;--bg:#fff;--ink:#000;--soft:#000;background:#fff;color:#000}
+  #read .rd-tools{display:none}
+  .rd-page{max-width:none;margin:0;padding:0;font-size:12pt;line-height:1.5}
+  .rd-page h1{font-size:22pt}
+  .rd-chapter{font-size:16pt;margin:0 0 .6em}
+  .rd-chapter:not(:first-of-type){break-before:page}
+  .rd-scene{font-size:12pt;break-after:avoid}
+  .rd-line,.rd-choice,.rd-note,.rd-go{break-inside:avoid}
+  .rd-go{display:inline;min-height:0;padding:0;border-radius:0;background:none;color:#000;font:inherit}
+  .rd-line .rd-go,.rd-note .rd-go{display:block}
+  .rd-note{font-family:inherit;font-size:.9em;font-style:italic;font-weight:400}
+  .rd-who,.rd-no,.rd-note,.rd-ctx{color:#000!important}
+  .rd-no{font-size:9pt}
+  .rd-choice ul{margin-left:1.2em}
+  .rd-choice small{color:#000}
+}

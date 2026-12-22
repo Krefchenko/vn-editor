@@ -1,0 +1,18 @@
+/* Earlier versions: the list, the look view and the scene picker. Colours come from style.css. */
+#dlg.history{width:min(640px,calc(100% - 24px))}
+#dlg.history.wide{width:min(900px,calc(100% - 24px))}
+#dlg .hist{list-style:none;padding:0;display:grid;gap:8px}
+#dlg .ver{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;padding:12px;border-radius:14px;background:var(--tint)}
+#dlg .ver time{font-weight:900;font-variant-numeric:tabular-nums;padding-top:1px;white-space:nowrap}
+#dlg .ver p{overflow-wrap:anywhere}
+#dlg .ver .changes{font-size:14px;color:var(--ink)}
+#dlg .ver small{font-size:13px;color:var(--soft);font-weight:700}
+#dlg .ver .tag{font-size:14px;color:var(--soft);font-weight:700}
+#dlg .ver .acts{grid-column:2;display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+#dlg .ver .acts button{background:var(--card);border:1.5px solid var(--line);font-weight:700;font-size:14px;padding:0 12px}
+#dlg .ver .what{display:grid;gap:2px;min-width:0}
+#dlg .pick-scene{display:block;width:100%;text-align:left;font-weight:700;padding:0 12px;background:var(--card);border:1.5px solid var(--line);margin-bottom:6px}
+#dlg .pick-scene[aria-current=true]{background:var(--ink);color:var(--bg)}
+#dlg .scene-picks{display:grid;gap:0;max-height:min(60vh,520px);overflow:auto}
+#dlg .versions{max-height:min(60vh,520px);overflow:auto}
+#dlg .versions .pick-scene{padding:0 10px}

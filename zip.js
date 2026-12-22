@@ -60,7 +60,7 @@ export async function readZip(bytes) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), files = new Map();
   let end = bytes.length - 22;
   while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
-  if (end < 0) throw new Error('This is not a zip file.');
+  if (end < 0) throw new Error(bytes[0] === 0x50 && bytes[1] === 0x4b ? 'This zip is damaged or incomplete.' : 'This is not a zip file.');
   let at = v.getUint32(end + 16, true);
   for (let n = v.getUint16(end + 10, true); n > 0; n--) {
     if (v.getUint32(at, true) !== 0x02014b50) throw new Error('This zip is damaged.');

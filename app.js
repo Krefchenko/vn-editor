@@ -1,7 +1,23 @@
 import { Runner } from './runner.js';
+import { explore, numbers, playedIssues } from './check.js';
+import { Play } from './play.js';
+import { toHtml, plain } from './text.js';
 import { GitHub, sync, SyncError } from './sync.js';
+import { background, character, designBackground, designCharacter, POSES, randomBackground, randomLook } from './maker.js';
 import * as store from './store.js';
-import { clone, fromZip, issues, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, FORMAT } from './story.js';
+import { adjust, fitOf, fitStyle, setFit } from './fit.js';
+import * as versions from './versions.js';
+import * as shelf from './shelf.js';
+import { clone, fromZip, issues, isText, links, newBox, newId, newOption, plainSetting, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, variableRef, EFFECTS, FORMAT, MOODS } from './story.js';
+import { variableUses } from './variable-uses.js';
+import { HELP, TEXT_HELP } from './help.js';
+import { startSheet } from './starter.js';
+import { findAndReplace } from './replace.js';
+import { openRead } from './readthrough.js';
+import { toWebPage } from './webplayer.js';
+import { notesLabel, openReaderNotes } from './reader-notes.js';
+import { fromScript } from './script.js';
+import { drawHelpers, drawText, remember as keepText, syncTitle, writeSwitch } from './scriptview.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
@@ -15,8 +31,14 @@ const TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg:
 
 // S is the story plus where the writer is in it. Scenes and the project are replaced on
 // every change, never edited in place, so undo can simply keep the old ones.
-let S, assets = new Map(), urls = new Map(), unexported = false, unsynced = false;
-let mode = 'edit', libTab = 'characters', past = [], future = [], lastKey = '', lastTime = 0, player = null, popped = null;
+let S, assets = new Map(), urls = new Map(), unexported = false, unsynced = false, storyId = null, changedAt = 0;
+// Cards or Text for the Write view. Remembered on this device.
+let writing = localStorage.getItem('vn-write') === 'text' ? 'text' : 'cards';
+const addBar = $('#add').innerHTML;
+let barShown = false;
+let mode = 'edit', libTab = 'characters', openVar = '', past = [], future = [], lastKey = '', lastTime = 0, player = null, popped = null;
+// Where the writer last was in each scene.
+const lastAt = new Map();
 // Recently picked characters and backgrounds come first in pickers.
 const recent = JSON.parse(localStorage.getItem('vn-recent') ?? '{}');
 
@@ -39,7 +61,7 @@ function change(edit, key = '') {
     past.push({ ...S });
     if (past.length > 200) past.shift();
   }
-  lastKey = key; lastTime = now; future = []; unexported = unsynced = true;
+  lastKey = key; lastTime = now; future = []; unexported = unsynced = true; changedAt = now;
   S = { ...S, project: clone(S.project), scenes: { ...S.scenes, [S.cur]: clone(scene()) } };
   edit(scene());
   save();
@@ -47,22 +69,43 @@ function change(edit, key = '') {
 }
 function travel(from, to) {
   if (!from.length) return;
+  const old = S, typing = !!document.activeElement?.closest('#list');
   to.push({ ...S });
   S = { ...from.pop() };
-  lastKey = ''; unexported = unsynced = true;
+  lastKey = ''; unexported = unsynced = true; changedAt = Date.now();
+  for (const [path, data] of Object.entries(S.replaced ?? {})) if (old.replaced?.[path] !== data) addAsset(path, data).catch(cantKeep);
   save(); draw();
+  // The boxes are drawn again, so a writer who undid with the keyboard goes back to where they were typing.
+  if (!typing) return;
+  const ta = $('#script');
+  if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
+  else focusBox(S.sel, S.sub, true);
 }
 
 let saveTimer, saving = Promise.resolve();
-const viewState = () => ({ cur: S.cur, sel: S.sel, sub: S.sub, unexported, unsynced });
+const viewState = () => ({ cur: S.cur, sel: S.sel, sub: S.sub, writing, unexported, unsynced, changed: changedAt });
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 250);
 }
 function saveNow() {
   clearTimeout(saveTimer);
-  saving = saving.then(() => store.save(S, viewState())).then(() => notice(''), e => notice(`Your latest changes aren’t saved on this device (${e.message}). Export a copy now.`));
+  saving = saving.then(() => store.save(S, viewState())).then(() => { notice(''); remainder(null); versions.touch(); }, e => notice(`Your latest changes aren’t saved on this device (${e.message}). Export a copy now.`));
   return saving;
+}
+// The database can't finish a save while the page is closing, so the last edits are put aside
+// here, and picked up when the editor opens again.
+function remainder(rest) {
+  try { rest ? localStorage.setItem(shelf.unsavedKey(storyId), JSON.stringify(rest)) : localStorage.removeItem(shelf.unsavedKey(storyId)); } catch { /* no room: the save itself usually still finishes */ }
+}
+function pickUp(story, owner) {
+  try {
+    const rest = JSON.parse(localStorage.getItem(shelf.unsavedKey(storyId)));
+    if (!rest || rest.owner !== owner) return;
+    for (const part of ['project', 'library']) if (rest[part]) story[part] = rest[part];
+    Object.assign(story.scenes, rest.scenes);
+    for (const id of rest.gone) delete story.scenes[id];
+  } catch { /* nothing usable was put aside */ }
 }
 function notice(text) {
   $('#notice').textContent = text;
@@ -89,20 +132,34 @@ const place = (id, cls = 'bgth') => img(places()[id]?.image, cls);
 // look is a Runner, which knows who is on stage; beat is what is being said or asked.
 function stage(look, beat, live) {
   let h = place(look.background, 'back');
-  for (const [id, at] of Object.entries(look.cast)) h += `<div class="who ${at.position}${beat?.character && beat.character !== id ? ' dim' : ''}">${sprite(id, at.pose, '')}</div>`;
+  for (const [id, at] of Object.entries(look.cast)) h += `<div class="who ${at.position}${beat?.character && beat.character !== id ? ' dim' : ''}" style="${fitStyle(people()[id]?.poses?.[at.pose])}">${sprite(id, at.pose, '')}</div>`;
+  const mood = look.story.scenes[look.scene]?.mood;
+  if (mood) h += `<i class="mood ${esc(mood)}"></i>`;
   if (beat?.type === 'text') {
     const color = /^#[0-9a-f]{6}$/i.test(people()[beat.character]?.color) ? people()[beat.character].color : '#2440e0';
-    h += `<div class="say">${beat.character ? `<b style="background:${color}">${esc(personName(beat.character))}</b>` : ''}${esc(beat.text) || '…'}</div>`;
+    h += `<div class="say">${beat.character ? `<b style="background:${color}">${esc(look.fill(personName(beat.character)))}</b>` : ''}${toHtml(esc(beat.text)) || '…'}</div>`;
   }
   const button = (attrs, text) => live ? `<button ${attrs}>${text}</button>` : `<span>${text}</span>`;
-  if (beat?.type === 'choice') h += `<div class="opts"><p>${esc(beat.prompt)}</p>${beat.options.map(o => button(`data-option="${o.index}"`, esc(o.text) || '…')).join('')}</div>`;
-  if (beat?.type === 'event') h += `<div class="opts"><p>Godot runs “${esc(beat.name)}” here</p>${live ? button('data-result="1"', 'Pretend the player won') + button('data-result="0"', 'Pretend the player lost') : ''}</div>`;
-  if (beat?.type === 'end') h += `<div class="opts"><p>End of this path</p><button data-a="stop">Back to the editor</button></div>`;
+  if (beat?.type === 'choice') h += `<div class="opts"><p>${toHtml(esc(beat.prompt))}</p>${live && beat.seconds ? `<i class="timebar"><b style="animation-duration:${beat.seconds}s"></b></i>` : ''}${beat.options.map(o => button(`data-option="${o.index}"`, esc(plain(o.text)) || '…')).join('')}</div>`;
+  if (beat?.type === 'ask') h += `<div class="opts"><p>${toHtml(esc(beat.prompt))}</p>${live ? `<form data-form="ask"><input aria-label="Your answer" placeholder="${esc(beat.default)}" autocomplete="off"><button>OK</button></form>` : `<span class="field">${esc(beat.default)}</span>`}</div>`;
+  if (beat?.type === 'wait' && !live) h += `<div class="opts"><p>Pause, ${beat.seconds} ${beat.seconds === 1 ? 'second' : 'seconds'}</p></div>`;
+  if (beat?.type === 'event') h += gameplay(beat, live);
+  if (beat?.type === 'end') h += `<div class="opts"><p>End of this path</p>${button('data-p="close"', 'Back to the editor')}</div>`;
   return h;
 }
-function beatOf(s, box) {
-  if (s?.type === 'text') return { type: 'text', character: s.character, text: s.boxes[box]?.text };
-  if (s?.type === 'choice') return { type: 'choice', prompt: s.prompt, options: s.options.map((o, index) => ({ index, text: o.text })) };
+// The gameplay panel: the game’s name, the settings it gets, and, while playing, the result the writer picks.
+function gameplay(beat, live) {
+  const list = Object.entries(beat.args ?? {});
+  const rows = list.length ? `<dl class="game-settings">${list.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(typeof v === 'number' || variableRef(v) ? v : `“${v}”`)}</dd></div>`).join('')}</dl>` : '<p class="note">It gets no settings.</p>';
+  const result = !live ? '' : `<form class="result" data-form="result">${beat.save_as ? `<p>Result, saved as ${esc(beat.save_as)}</p><input type="number" step="any" inputmode="decimal" value="1" aria-label="Result">` : '<p>The result isn’t saved.</p>'}<button class="pri">Carry on</button></form>`;
+  return `<div class="opts"><p>Godot runs “${esc(beat.name)}” here</p>${rows}${result}</div>`;
+}
+// Fills in variables from look, so the editor's preview shows their starting values.
+function beatOf(look, s, box) {
+  if (s?.type === 'text') return { type: 'text', character: s.character, text: look.fill(s.boxes[box]?.text ?? '') };
+  if (s?.type === 'choice') return { type: 'choice', prompt: look.fill(s.prompt), options: s.options.map((o, index) => ({ index, text: look.fill(o.text) })) };
+  if (s?.type === 'ask') return { type: 'ask', prompt: look.fill(s.prompt ?? ''), default: s.default ?? '' };
+  if (s?.type === 'wait') return { type: 'wait', seconds: s.seconds ?? 1 };
   if (s?.type === 'event') return s;
 }
 
@@ -110,8 +167,16 @@ function beatOf(s, box) {
 const select = (a, options, value, label, extra = '') => `<select data-a="${a}" aria-label="${label}" ${extra}>${options.map(([v, text]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>`;
 const sceneOptions = first => [['', first], ...sceneIds(S).map(id => [id, sceneName(id)])];
 const tuneOptions = () => [['none', 'No music'], ...Object.keys(tunes()).map(id => [id, tuneName(id)])];
-const varOptions = (value, before = []) => [...before, ...[...new Set([...Object.keys(S.project.variables), value].filter(Boolean))].map(v => [v, v]), ['+new', 'New variable…']];
+const textVar = name => isText(S.project.variables, name);
+// What a typed value is stored as: text for a text variable, otherwise a number.
+const valueOf = (name, v) => textVar(name) ? String(v ?? '') : Number(v) || 0;
+// only: true lists text variables, false lists number variables, undefined lists both. The current value is always listed.
+const varOptions = (value, before = [], only) => [...before, ...[...new Set([...Object.keys(S.project.variables).filter(v => only === undefined || textVar(v) === only), value].filter(Boolean))].map(v => [v, v]), ['+new', 'New variable…']];
+// Time limits a choice can be given, in seconds. A limit that is not in the list is still shown.
+const LIMITS = [5, 10, 15, 20, 30, 60];
+const limitOptions = s => [['', 'Off'], ...[...new Set([...LIMITS, ...(s.seconds == null ? [] : [s.seconds])])].sort((a, b) => a - b).map(sec => [String(sec), `${sec} seconds`])];
 const area = (id, a, value, hint, label) => `<textarea id="${id}" data-a="${a}" rows="1" placeholder="${hint}" aria-label="${label}">${esc(value)}</textarea>`;
+const notesBox = s => `<details class="notes"${s.notes ? ' open' : ''}><summary>Notes to self <small>Players never see these.</small></summary><textarea data-a="notes" rows="1" placeholder="Ideas, reminders, what this scene needs to do" aria-label="Notes to self">${esc(s.notes)}</textarea></details>`;
 
 function card(s, i) {
   const more = `<button class="ic" data-a="stepMenu" aria-label="Step options">${DOTS}</button>`;
@@ -128,8 +193,10 @@ function card(s, i) {
       + '<div><button class="add" data-a="addBox">Add text box</button></div>';
   }
   if (s.type === 'choice') {
+    const timeUp = s.options.map((o, n) => [o.id, plain(o.text).trim() || `Option ${n + 1}`]);
     h = row('<b>Choice</b>') + area(`tx${i}-0`, 'prompt', s.prompt, 'Question or prompt', 'Choice prompt')
-      + s.options.map((o, n) => `<div class="opt" data-n="${n}"><input id="op${i}-${n}" data-a="optionText" value="${esc(o.text)}" placeholder="What the player picks" aria-label="Option ${n + 1}"><button class="ic" data-a="removeOption" aria-label="Remove option ${n + 1}">${CROSS}</button>${select('optionTo', sceneOptions('Carry on below'), o.to, 'Goes to')}${rule('option', o.if, 'Always shown', 'Only if ')}</div>`).join('')
+      + `<div class="timer"><span>Time limit</span>${select('limit', limitOptions(s), s.seconds == null ? '' : String(s.seconds), 'Time limit')}${s.seconds == null ? '' : `<span>When time runs out</span>${select('timeout', [['', 'Carry on below'], ...timeUp], s.timeout ?? '', 'When time runs out')}`}</div>`
+      + s.options.map((o, n) => `<div class="opt" data-n="${n}"><input id="op${i}-${n}" data-a="optionText" value="${esc(o.text)}" placeholder="What the player picks" aria-label="Option ${n + 1}"><button class="ic" data-a="removeOption" aria-label="Remove option ${n + 1}">${CROSS}</button>${select('optionTo', sceneOptions('Carry on below'), o.to, 'Goes to')}${rule('option', o.if, 'Always shown', 'Only if ')}<label class="once"><input type="checkbox" data-a="optionOnce"${o.once ? ' checked' : ''}> Only once</label></div>`).join('')
       + '<div><button class="add" data-a="addOption">Add an option</button></div>';
   }
   if (s.type === 'background') h = row(`<b>Change background</b><button class="pick" data-a="background">${place(s.background)}<span>${esc(places()[s.background]?.name ?? s.background)}</span></button>`);
@@ -137,23 +204,56 @@ function card(s, i) {
   if (s.type === 'show') h = row('<b>Show</b>' + who + posePick(s) + spots(s, SPOTS.slice(0, 3)));
   if (s.type === 'sound') h = row(`<b>Play sound</b>${Object.keys(sounds()).length ? `<div class="w170">${select('sound', [...(s.sound in sounds() ? [] : [['', 'Choose a sound']]), ...Object.keys(sounds()).map(id => [id, sounds()[id].name])], s.sound, 'Sound')}</div><button class="ic" data-a="listen" data-kind="sounds" data-v="${esc(s.sound)}" aria-label="Listen">${PLAY}</button>` : '<button class="out" data-a="view" data-v="library" data-tab="sounds">Add sounds to the library</button>'}`);
   if (s.type === 'if') h = row('<b>Jump to another scene</b>') + `<div class="row setup">${rule('jump', s.if, 'Always', 'If ')}<div>${select('jumpTo', sceneOptions('Choose a scene').map(([v, t]) => [v, v ? 'Go to ' + t : t]), s.to, 'Scene to go to')}</div></div>`;
-  if (s.type === 'set') h = row(`<div class="w90">${select('op', [['add', 'Add'], ['set', 'Set']], s.op, 'Add or set')}</div><input id="nu${i}" class="w90" data-a="value" type="number" step="any" value="${esc(s.value)}" aria-label="Amount"><b>${s.op === 'set' ? 'as' : 'to'}</b><div class="w170">${select('var', varOptions(s.var), s.var, 'Variable')}</div>`);
-  if (s.type === 'event') h = row('<b>Run gameplay in Godot</b>') + `<div class="row setup"><input id="ev${i}" data-a="name" value="${esc(s.name)}" placeholder="fishing_minigame" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Gameplay name"><div>${select('saveAs', varOptions(s.save_as, [['', 'Don’t save the result']]).map(([v, t]) => [v, v && v !== '+new' ? 'Save result as ' + t : t]), s.save_as, 'Save the result')}</div></div>`;
+  if (s.type === 'set') {
+    const text = textVar(s.var);
+    h = row((text ? '<b>Set</b>' : `<div class="w90">${select('op', [['add', 'Add'], ['set', 'Set']], s.op, 'Add or set')}</div>`)
+      + (text ? `<input id="nu${i}" class="w170" data-a="value" value="${esc(s.value)}" placeholder="Text" aria-label="Text">` : `<input id="nu${i}" class="w90" data-a="value" type="number" step="any" value="${esc(s.value)}" aria-label="Amount">`)
+      + `<b>${s.op === 'set' ? 'as' : 'to'}</b><div class="w170">${select('var', varOptions(s.var), s.var, 'Variable')}</div>`);
+  }
+  if (s.type === 'wait') h = row(`<b>Pause for</b><input id="nu${i}" class="w90" data-a="seconds" type="number" min="0.5" step="0.5" value="${esc(s.seconds)}" aria-label="Seconds"><b>seconds</b>`);
+  if (s.type === 'effect') h = row(`<b>Effect</b><div class="w170">${select('effect', [...(Object.hasOwn(EFFECTS, s.effect) ? [] : [['', 'Choose an effect']]), ...Object.entries(EFFECTS)], s.effect, 'Effect')}</div>`);
+  if (s.type === 'ask') h = row('<b>Ask</b>') + area(`tx${i}-0`, 'prompt', s.prompt, 'Question, such as “What is your name?”', 'Question')
+    + `<div class="row"><b>Saved as</b><div class="w170">${select('askVar', varOptions(s.var, [['', 'Choose a variable']], true), s.var, 'Variable for the answer')}</div><input class="w170" data-a="default" value="${esc(s.default)}" placeholder="If left empty" aria-label="Answer if left empty"></div>`;
+  if (s.type === 'event') h = row('<b>Run gameplay in Godot</b>') + `<div class="row setup"><input id="ev${i}" data-a="name" value="${esc(s.name)}" placeholder="fishing_minigame" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Gameplay name"><div>${select('saveAs', varOptions(s.save_as, [['', 'Don’t save the result']], false).map(([v, t]) => [v, v && v !== '+new' ? 'Save result as ' + t : t]), s.save_as, 'Save the result')}</div></div>` + settings(s, i);
   return `<article class="step" data-i="${i}">${h}</article>`;
 }
 
-// A rule such as "mia_trust is at least 2". none labels having no rule.
-function rule(prefix, r, none, lead) {
-  const vars = varOptions(r?.var, [['', none]]).map(([v, t]) => [v, v && v !== '+new' ? lead + t : t]);
-  return `<div class="cond">${select(prefix + 'If', vars, r?.var ?? '', 'Condition')}${r ? select(prefix + 'Op', OPS, r.op, 'Comparison') + `<input class="w90" data-a="${prefix}Value" type="number" step="any" inputmode="decimal" value="${esc(r.value)}" aria-label="Value">` : ''}</div>`;
+// Settings the game is given when it starts: a name, a number, text or a variable. None shows as one quiet button.
+const settingKind = v => typeof v === 'number' ? 'number' : variableRef(v) ? 'variable' : 'text';
+function settings(s, i) {
+  const list = Object.entries(s.args ?? {});
+  if (!list.length) return '<div><button class="add" data-a="addSetting">Add a setting</button></div>';
+  return '<div class="row"><b>Settings for the game</b></div>' + list.map(([name, v], n) => {
+    const kind = settingKind(v), label = `setting ${n + 1}`;
+    const value = kind === 'variable' ? select('argVar', varOptions(v.slice(1, -1), [['', 'Choose a variable']]), v.slice(1, -1), `Variable for ${label}`)
+      : kind === 'number' ? `<input type="number" step="any" inputmode="decimal" data-a="argValue" value="${v}" aria-label="Number for ${label}">`
+      : `<input data-a="argValue" value="${esc(v)}" placeholder="Text" aria-label="Text for ${label}">`;
+    const hint = name.trim() && plainSetting(name) ? '' : `<small class="setting-hint">${name.trim() ? 'Use letters, numbers and underscores, such as sides. Other names are written in quotes in the Text view.' : 'Give this setting a name.'}</small>`;
+    return `<div class="opt setting" data-n="${n}"><input id="ar${i}-${n}" data-a="argName" value="${esc(name)}" placeholder="Name, such as sides" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Name of ${label}">${select('argKind', [['number', 'Number'], ['text', 'Text'], ['variable', 'Variable']], kind, `Kind of ${label}`)}${value}<button class="ic" data-a="removeSetting" aria-label="Remove ${label}">${CROSS}</button>${hint}</div>`;
+  }).join('') + '<div><button class="add" data-a="addSetting">Add a setting</button></div>';
 }
 
+// A rule such as "mia_trust is at least 2". none labels having no rule. Text can only be "is" or "is not".
+function rule(prefix, r, none, lead) {
+  const vars = varOptions(r?.var, [['', none]]).map(([v, t]) => [v, v && v !== '+new' ? lead + t : t]);
+  const text = r && textVar(r.var), ops = text ? OPS.filter(([op]) => op === '==' || op === '!=') : OPS;
+  return `<div class="cond">${select(prefix + 'If', vars, r?.var ?? '', 'Condition')}${r ? select(prefix + 'Op', ops, r.op, 'Comparison') + (text
+    ? `<input class="w170" data-a="${prefix}Value" value="${esc(r.value)}" aria-label="Text">`
+    : `<input class="w90" data-a="${prefix}Value" type="number" step="any" inputmode="decimal" value="${esc(r.value)}" aria-label="Value">`) : ''}</div>`;
+}
+
+// Each line of a scene with where it is, and in lower case, so a search can jump straight to it.
+// Scenes are replaced rather than changed in place, so each scene's lines are worked out once.
+const sceneLines = new WeakMap();
+const linesOf = s => {
+  if (!sceneLines.has(s)) sceneLines.set(s, s.steps.flatMap((x, i) => [...(x.prompt ? [[i, 0, x.prompt]] : []), ...(x.boxes ?? x.options ?? []).map((b, k) => [i, x.boxes ? k : 0, b.text])])
+    .map(l => [...l, l[2].toLowerCase()]));
+  return sceneLines.get(s);
+};
 function drawSide() {
   const find = $('#find').value.trim().toLowerCase();
-  // Each line of a scene with where it is, so a search can jump straight to it.
-  const lines = s => s.steps.flatMap((x, i) => [...(x.prompt ? [[i, 0, x.prompt]] : []), ...(x.boxes ?? x.options ?? []).map((b, k) => [i, x.boxes ? k : 0, b.text])]);
   const h = S.project.chapters.map((c, n) => {
-    const found = c.scenes.map(id => [id, find ? lines(S.scenes[id]).filter(l => l[2].toLowerCase().includes(find)) : []])
+    const found = c.scenes.map(id => [id, find ? linesOf(S.scenes[id]).filter(l => l[3].includes(find)) : []])
       .filter(([id, hits]) => !find || hits.length || sceneName(id).toLowerCase().includes(find));
     if (!found.length) return '';
     return `<div class="ch"><h2>Chapter ${n + 1}: ${esc(c.name)}</h2>${find ? '' : `<button class="ic dots" data-a="chapterMenu" data-c="${esc(c.id)}" aria-label="Options for chapter ${n + 1}">${DOTS}</button>`}</div>`
@@ -169,9 +269,11 @@ const snippet = (text, find) => { const at = text.toLowerCase().indexOf(find); r
 // The parts that follow the cursor. Leaves the text boxes alone, so typing isn't disturbed.
 function refresh() {
   const s = scene(), now = s.steps[S.sel], found = issues(S, assets).length, look = stageAt(S.sel);
-  $('#stage').innerHTML = stage(look, beatOf(now, S.sub));
+  $('#stage').innerHTML = stage(look, beatOf(look, now, S.sub));
   $('#views').innerHTML = [['edit', 'Write'], ['map', 'Map'], ['check', 'Check'], ['library', 'Library']].map(([v, t]) => `<button data-a="view" data-v="${v}" aria-pressed="${mode === v}">${t}${v === 'check' && found ? `<span class="count">${found}</span>` : ''}</button>`).join('');
-  $('#people').innerHTML = [...Object.keys(people()), ''].map(id => `<button class="cast" data-a="addGroup" data-v="${esc(id)}" aria-label="New group for ${esc(personName(id))}">${face(id)}${esc(personName(id))}</button>`).join('');
+  if ($('#people')) $('#people').innerHTML = [...Object.keys(people()), ''].map(id => `<button class="cast" data-a="addGroup" data-v="${esc(id)}" aria-label="New group for ${esc(personName(id))}">${face(id)}${esc(personName(id))}</button>`).join('');
+  if (mode === 'edit' && writing === 'text') syncTitle(scriptHost);
+  $('#tiptext').textContent = mode === 'edit' && writing === 'text' ? 'Each line is a text box. Start a line with a name and a colon to speak.' : 'Return adds a text box to the group.';
   $('#undo').disabled = !past.length;
   $('#redo').disabled = !future.length;
   $('#where').innerHTML = `<span>Step ${Math.min(S.sel + 1, s.steps.length)} of ${s.steps.length}${now?.type === 'text' ? `, text ${S.sub + 1} of ${now.boxes.length}` : ''}</span><span>Music: ${esc(tuneName(look.music))}</span>`;
@@ -192,9 +294,17 @@ function draw() {
   $('#title').value = s.title;
   $('#app').classList.toggle('wide', mode !== 'edit');
   drawSide();
-  $('#list').innerHTML = `<div class="set"><label>Background<button class="pick" data-a="background" data-scene>${place(s.background)}<span>${esc(places()[s.background]?.name ?? 'Choose')}</span></button></label><label>Music${select('music', [['', 'Keep what’s playing'], ...tuneOptions()], s.music, 'Music', 'data-scene')}</label></div>`
+  if (mode === 'edit' && writing === 'text') {
+    drawHelpers(scriptHost);
+    barShown = true;
+    drawText(scriptHost);
+  } else {
+    if (barShown) { $('#add').innerHTML = addBar; barShown = false; }
+    $('#list').innerHTML = writeSwitch('cards') + `<div class="set"><label>Background<button class="pick" data-a="background" data-scene>${place(s.background)}<span>${esc(places()[s.background]?.name ?? 'Choose')}</span></button></label><label>Music${select('music', [['', 'Keep what’s playing'], ...tuneOptions()], s.music, 'Music', 'data-scene')}</label><label>Mood${select('mood', [['', 'Normal'], ...Object.entries(MOODS)], s.mood ?? '', 'Mood', 'data-scene')}</label></div>`
+    + notesBox(s)
     + s.steps.map(card).join('')
     + `<div class="end"><label>When this scene ends, go to${select('next', sceneOptions('Nowhere, unless a choice leads on'), s.next, 'Next scene')}</label><label>Scene name in Godot<input id="sid" value="${esc(S.cur)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>`;
+  }
   $('#list').scrollTop = top;
   $$('textarea').forEach(grow);
   if (mode === 'map') drawMap();
@@ -208,31 +318,106 @@ function grow(t) {
   t.style.height = t.scrollHeight + 'px';
 }
 
+// How the story plays. Found only when a Check or Map page needs it, and kept until the story changes.
+let plays = null, mapAll = false, mapZoom = 0, mapNow = 1;
+const playFresh = () => plays?.scenes === S.scenes && plays.project === S.project;
+function playedNow() {
+  if (!playFresh()) plays = { scenes: S.scenes, project: S.project, result: explore(S) };
+  return plays.result;
+}
+const colourOf = id => /^#[0-9a-f]{6}$/i.test(people()[id]?.color) ? people()[id].color : '#2440e0';
+
+// Columns are the number of steps from the start; each scene is 218 px across and 140 px down.
+// Links that skip a column or go back run along the gap under the row they leave, then up
+// the gutter beside the scene they reach, so they never cross a scene.
 function drawMap() {
-  const chapter = chapterOf(S.cur), first = chapter.scenes.includes(S.project.start) ? S.project.start : chapter.scenes[0];
-  const depth = { [first]: 0 }, queue = [first], ok = reachable(S), rows = [], at = {};
+  const chapter = chapterOf(S.cur), all = mapAll, scope = all ? sceneIds(S) : chapter.scenes;
+  const first = scope.includes(S.project.start) ? S.project.start : scope[0];
+  const ready = playFresh(), how = ready ? plays.result : null;
+  if (!ready) setTimeout(() => { if (mode === 'map') { playedNow(); drawMap(); } });
+  const depth = { [first]: 0 }, queue = [first], ok = reachable(S), rows = [], at = {}, problems = new Map();
   while (queue.length) {
     const id = queue.shift();
-    if (chapter.scenes.includes(id)) for (const to of links(S.scenes[id])) if (!(to in depth) && S.scenes[to]) { depth[to] = depth[id] + 1; queue.push(to); }
+    if (all || chapter.scenes.includes(id)) for (const to of links(S.scenes[id])) if (!(to in depth) && S.scenes[to]) { depth[to] = depth[id] + 1; queue.push(to); }
   }
   for (const id in depth) (rows[depth[id]] ??= []).push(id);
-  const tallest = Math.max(...rows.map(r => r.length)), loose = chapter.scenes.filter(id => !(id in depth));
-  rows.forEach((r, d) => r.forEach((id, n) => at[id] = [d * 218, (n + (tallest - r.length) / 2) * 140]));
-  loose.forEach((id, n) => at[id] = [n * 178, tallest * 140 + 24]);
-  const width = Math.max(rows.length * 218, loose.length * 178), height = tallest * 140 + (loose.length ? 150 : 0);
-  let lines = '';
-  for (const id in at) if (chapter.scenes.includes(id)) for (const to of links(S.scenes[id])) if (at[to]) {
-    const [x, y] = [at[id][0] + 158, at[id][1] + 58], [u, v] = [at[to][0], at[to][1] + 58];
-    lines += `<path d="M${x} ${y}C${x + 40} ${y} ${u - 40} ${v} ${u - 4} ${v}"/><circle cx="${u - 3}" cy="${v}" r="5" fill="var(--act)"/>`;
+  const loose = scope.filter(id => !(id in depth)), tallest = Math.max(1, ...rows.map(r => r.length));
+  rows.forEach((r, d) => r.forEach((id, n) => at[id] = [24 + d * 218, (n + Math.floor((tallest - r.length) / 2)) * 140]));
+  loose.forEach((id, n) => at[id] = [24 + n * 178, tallest * 140]);
+  const right = Math.max(...Object.values(at).map(p => p[0])) + 182, bottom = Math.max(...Object.values(at).map(p => p[1])) + 156;
+  const zoom = mapZoom || Math.max(0.2, Math.min(1, ($('#wide').clientWidth - 48) / right, ($('#wide').clientHeight - 200) / bottom));
+  mapNow = zoom;
+  for (const f of [...issues(S, assets), ...(how ? playedIssues(S, how) : [])]) if (f.id) problems.set(f.id, (problems.get(f.id) ?? 0) + 1);
+  const ends = new Set(how?.endings.map(e => e.scene));
+
+  let lines = '', lanes = 0;
+  const drawn = new Set();
+  for (const id in at) if (scope.includes(id)) for (const to of links(S.scenes[id])) if (at[to] && !drawn.has(id + '>' + to)) {
+    drawn.add(id + '>' + to);
+    const [sx, sy] = at[id], [tx, ty] = at[to];
+    const next = id in depth && to in depth && depth[to] === depth[id] + 1;
+    const route = next
+      ? `M${sx + 158} ${sy + 58}C${sx + 200} ${sy + 58} ${tx - 40} ${ty + 58} ${tx} ${ty + 58}`
+      : `M${sx + 79} ${sy + 116}V${sy + 120 + (lanes++ % 4) * 5}H${tx - 10}V${ty + 58}H${tx}`;
+    lines += `<path d="${route}" marker-end="url(#arrow)"/>`;
   }
-  $('#wide').innerHTML = `<h2>${esc(chapter.name)}</h2><p>Tap a scene to open it.${loose.length ? ' Scenes along the bottom aren’t connected to the rest of this chapter.' : ''}</p><div class="map" style="width:${width}px;height:${height}px"><svg width="${width}" height="${height}" aria-hidden="true">${lines}</svg>${Object.keys(at).map(id => `<button class="node${chapter.scenes.includes(id) ? ok.has(id) ? '' : ' lost' : ' far'}" data-a="open" data-id="${esc(id)}" aria-current="${id === S.cur}" style="left:${at[id][0]}px;top:${at[id][1]}px">${place(S.scenes[id].background)}<span>${esc(sceneName(id))}</span></button>`).join('')}</div>`;
+  const nodes = Object.keys(at).map(id => {
+    const tags = (id === S.project.start ? '<b class="tag">Start</b>' : '') + (ends.has(id) ? '<b class="tag end">End</b>' : '');
+    const flag = problems.get(id) ? `<b class="flag" title="Things to fix here">${problems.get(id)}</b>` : '';
+    return `<button class="node${scope.includes(id) ? ok.has(id) ? '' : ' lost' : ' far'}" data-a="open" data-id="${esc(id)}" aria-current="${id === S.cur}" style="left:${at[id][0]}px;top:${at[id][1]}px">${place(S.scenes[id].background)}<span>${esc(sceneName(id))}</span><span class="tags">${tags}</span>${flag}</button>`;
+  }).join('');
+
+  $('#wide').innerHTML = `<h2>${all ? 'Whole story' : esc(chapter.name)}</h2><p>Tap a scene to open it.${loose.length ? (all ? ' Scenes along the bottom can’t be reached from the start.' : ' Scenes along the bottom aren’t connected to the rest of this chapter.') : ''}</p>`
+    + `<div class="mapbar"><div class="seg" role="group" aria-label="Scenes shown"><button data-a="scope" data-v="chapter" aria-pressed="${!all}">This chapter</button><button data-a="scope" data-v="story" aria-pressed="${all}">Whole story</button></div>`
+    + `<div class="seg" role="group" aria-label="Zoom"><button data-a="zoom" data-v="out" aria-label="Zoom out">−</button><button data-a="zoom" data-v="fit">Fit</button><button data-a="zoom" data-v="in" aria-label="Zoom in">+</button></div></div>`
+    + `<div class="mapbox" style="width:${right * zoom}px;height:${bottom * zoom}px"><div class="map" style="width:${right}px;height:${bottom}px;transform:scale(${zoom})"><svg width="${right}" height="${bottom}" aria-hidden="true"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 10 5 0 10z" style="fill:var(--act);stroke:none"/></marker></defs>${lines}</svg>${nodes}</div></div>`;
+  $('.mapbox').addEventListener('pointerdown', panMap);
 }
+// Dragging on empty space moves the map. Scenes are left alone, so a tap still opens them.
+function panMap(e) {
+  if (e.button || e.target.closest('button')) return;
+  const wide = $('#wide'), x = e.clientX, y = e.clientY, left = wide.scrollLeft, top = wide.scrollTop;
+  const move = m => { wide.scrollLeft = left - (m.clientX - x); wide.scrollTop = top - (m.clientY - y); };
+  const stop = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', stop);
+    removeEventListener('pointercancel', stop);
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+}
+
+// A long way to an ending keeps its first and last three choices, with a count in between.
+const shortPath = path => path.length > 6 ? [...path.slice(0, 3), `… ${path.length - 6} more`, ...path.slice(-3)].join(' › ') : path.join(' › ');
+// What each number variable can be when a play gets to an ending, e.g. “ana 4–9 · ben 0”.
+// Variables that never leave their starting value are left out.
+const levels = ranges => Object.entries(ranges).filter(([name, [low, high]]) => low !== high || low !== S.project.variables[name]).map(([name, [low, high]]) => `${esc(name)} ${Math.round(low * 100) / 100}${low === high ? '' : '–' + Math.round(high * 100) / 100}`).join(' · ');
+
 function drawCheck() {
-  const found = issues(S, assets);
-  $('#wide').innerHTML = `<h2>${found.length ? `${found.length} ${found.length === 1 ? 'thing' : 'things'} to fix` : 'Everything connects'}</h2><p>${found.length ? 'Tap one to go straight to it.' : 'Every scene can be reached, no text is missing, and every picture and sound is there.'}</p>`
-    + found.map(f => f.lib
-      ? `<button class="issue" data-a="view" data-v="library" data-tab="${f.lib}"><i class="bgth blank"></i><span><b>Library</b>${esc(f.message)}</span></button>`
-      : `<button class="issue" data-a="open" data-id="${esc(f.id)}" data-i="${f.step}" data-k="${f.box}">${place(S.scenes[f.id].background)}<span><b>${esc(sceneName(f.id))}</b>${esc(f.message)}</span></button>`).join('');
+  const fix = issues(S, assets), ready = playFresh(), how = ready ? plays.result : null;
+  if (!ready) setTimeout(() => { if (mode === 'check') { playedNow(); drawCheck(); } });
+  const problems = how ? playedIssues(S, how) : [], total = fix.length + problems.length;
+  const n = numbers(S, how ?? { endings: [], reading: null }), plus = how && !how.complete ? '+' : '';
+  const jump = f => f.lib
+    ? `<button class="issue" data-a="view" data-v="library" data-tab="${f.lib}"><i class="bgth blank"></i><span><b>Library</b>${esc(f.message)}</span></button>`
+    : `<button class="issue" data-a="open" data-id="${esc(f.id)}" data-i="${f.step}" data-k="${f.box}">${place(S.scenes[f.id].background)}<span><b>${esc(sceneName(f.id))}</b>${esc(f.message)}</span></button>`;
+  const heading = total ? `${total} ${total === 1 ? 'thing' : 'things'} to fix` : !how ? 'Checking the story' : how.complete ? 'Everything connects' : 'Nothing wrong found yet';
+  const sub = total ? 'Tap one to go straight to it.' : !how ? 'Checking how the story plays…' : how.complete ? 'Every scene can be reached, no text is missing, and every picture and sound is there.' : 'Nothing wrong was found in the routes that were checked.';
+  const most = Math.max(1, ...n.perCharacter.map(c => c[1]));
+  const minutes = !how ? '…' : !how.complete ? 'Unknown' : n.minutes ? (n.minutes[0] === n.minutes[1] ? `${n.minutes[0]}` : `${n.minutes[0]}–${n.minutes[1]}`) : 'Unknown';
+  $('#wide').innerHTML = `<h2>${heading}</h2><p>${sub}</p>`
+    + '<h3>What to fix</h3>' + (fix.length ? fix.map(jump).join('') : '<p>Nothing to fix.</p>')
+    + '<h3>When played</h3>' + (!how ? '<p>Checking the routes…</p>' : (problems.length ? problems.map(jump).join('') : `<p>${how.complete ? 'Every scene and option can be reached.' : 'Nothing found in the routes that were checked.'}</p>`))
+    + (how && !how.complete ? `<p>This story is too large to try every path. ${how.scenes.size} of ${n.scenes} scenes were tried, so anything the check doesn’t list may still be wrong.</p>` : '')
+    + '<h3>Endings</h3>' + (!how ? '<p>Checking the routes…</p>' : how.endings.length
+      ? how.endings.map(e => `<button class="issue" data-a="open" data-id="${esc(e.scene)}">${place(S.scenes[e.scene].background)}<span><b>${esc(sceneName(e.scene))}</b>${esc(shortPath(e.path) || 'Starts here')}${levels(e.ranges) ? `<br><small>${levels(e.ranges)}</small>` : ''}</span></button>`).join('')
+      : `<p>${how?.complete === false ? 'No ending has been found yet, because not every path was tried.' : 'No play reaches an ending.'}</p>`)
+    + '<h3>Your story in numbers</h3>'
+    + `<div class="stats"><div><b>${n.words.toLocaleString('en-GB')}</b><small>words</small></div><div><b>${n.scenes}</b><small>${n.scenes === 1 ? 'scene' : 'scenes'}</small></div><div><b>${n.choices}</b><small>${n.choices === 1 ? 'choice' : 'choices'}</small></div><div><b>${how ? n.endings + plus : '…'}</b><small>${how && n.endings === 1 ? 'ending' : 'endings'}</small></div><div><b>${minutes}</b><small>${minutes === '1' || minutes === 1 ? 'minute' : 'minutes'} to read</small></div></div>`
+    + '<h3>Lines per character</h3>' + (n.perCharacter.length
+      ? n.perCharacter.map(([id, lines, words]) => `<div class="bar"><span>${esc(personName(id))}</span><span class="track"><i style="width:${lines / most * 100}%;background:${colourOf(id)}"></i></span><small>${lines} ${lines === 1 ? 'line' : 'lines'}, ${words.toLocaleString('en-GB')} words</small></div>`).join('')
+      : '<p>No one speaks in this story yet.</p>');
 }
 
 // ---------- pop-up menus ----------
@@ -245,8 +430,8 @@ function pop(from, items, cls, then, kind) {
   }
   popped = { from, then, kind };
   p.className = cls + ' open';
-  p.innerHTML = (items.length > 8 ? '<input id="popfind" type="search" placeholder="Search" aria-label="Search this list">' : '')
-    + items.map(([v, html, on, off]) => `<button data-pick="${esc(v)}" aria-selected="${!!on}"${off ? ' disabled' : ''}>${html}</button>`).join('');
+  p.innerHTML = (items.length > 8 && cls !== 'menu' ? '<input id="popfind" type="search" placeholder="Search" aria-label="Search this list">' : '')
+    + items.map(([v, html, on, off]) => v === '-' ? '<hr>' : v === '#' ? `<p class="group">${html}</p>` : `<button data-pick="${esc(v)}" aria-selected="${!!on}"${off ? ' disabled' : ''}>${html}</button>`).join('');
   const b = from.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight, below = b.bottom + 6;
   p.style.left = Math.max(8, Math.min(b.left, innerWidth - w - 8)) + 'px';
   p.style.top = (below + h < innerHeight ? below : Math.max(8, b.top - h - 6)) + 'px';
@@ -283,15 +468,20 @@ function setCharacter(steps, i, character) {
   steps[i] = { ...textStep(character, i - 1), id, background, music, boxes };
 }
 function fresh(type) {
-  const id = newId('s'), onStage = Object.keys(stageAt(S.sel).cast), variables = Object.keys(S.project.variables);
+  const id = newId('s'), onStage = Object.keys(stageAt(S.sel).cast), vars = S.project.variables;
+  const numbers = Object.keys(vars).filter(v => !textVar(v)), texts = Object.keys(vars).filter(textVar);
   return {
     choice: () => ({ id, type, prompt: '', options: [newOption(), newOption()] }),
     background: () => ({ id, type, background: Object.keys(places()).find(b => b !== stageAt(S.sel).background) ?? scene().background }),
     hide: () => ({ id, type, character: onStage[0] ?? Object.keys(people())[0] ?? '' }),
     show: () => { const character = Object.keys(people()).find(c => !onStage.includes(c)) ?? Object.keys(people())[0] ?? ''; return { id, type, character, ...placement(character, S.sel) }; },
     sound: () => ({ id, type, sound: recent.sound?.find(v => v in sounds()) ?? Object.keys(sounds())[0] ?? '' }),
-    if: () => ({ id, type, ...(variables.length && { if: { var: variables[0], op: '>=', value: 1 } }), to: '' }),
-    set: () => ({ id, type, var: variables[0] ?? 'points', op: 'add', value: 1 }),
+    wait: () => ({ id, type, seconds: 1 }),
+    effect: () => ({ id, type, effect: 'shake' }),
+    // Saves the answer in the first text variable, or makes player_name (see insert).
+    ask: () => { const name = texts[0] ?? (vars.player_name === undefined ? 'player_name' : ''); return { id, type, prompt: '', var: name, default: vars[name] ?? '' }; },
+    if: () => ({ id, type, ...(numbers.length && { if: { var: numbers[0], op: '>=', value: 1 } }), to: '' }),
+    set: () => ({ id, type, var: numbers[0] ?? 'points', op: 'add', value: 1 }),
     event: () => ({ id, type, name: '', args: {}, save_as: '' }),
   }[type]();
 }
@@ -300,6 +490,7 @@ function insert(step) {
   change(s => {
     s.steps.splice(at, 0, step);
     if (step.type === 'set') S.project.variables[step.var] ??= 0;
+    if (step.type === 'ask' && step.var) S.project.variables[step.var] ??= '';
     S.sel = at; S.sub = 0;
   });
   focusBox(at);
@@ -319,6 +510,18 @@ function removeBox(i, k) {
   change(s => { s.steps[i].boxes.splice(k, 1); S.sel = i; S.sub = Math.max(0, k - 1); });
   focusBox(i, S.sub, true);
 }
+// Writes text into a text box in place of the selection, then selects [from, to] in the new text.
+function writeInBox(i, k, [start, end], text, [from, to], extra = () => {}) {
+  const old = scene().steps[i].boxes[k].text;
+  change(x => { x.steps[i].boxes[k].text = old.slice(0, start) + text + old.slice(end); S.sel = i; S.sub = k; extra(); });
+  focusBox(i, k);
+  $(`#tx${i}-${k}`).setSelectionRange(from, to);
+}
+// Puts the mark around the selection, or between two marks at the cursor. The selection stays on the same words.
+function wrapInBox(i, k, [start, end], mark) {
+  const body = scene().steps[i].boxes[k].text.slice(start, end);
+  writeInBox(i, k, [start, end], mark + body + mark, [start + mark.length, end + mark.length]);
+}
 // Follow whichever step and text box the writer touches.
 function follow(target) {
   const step = target.closest?.('.step');
@@ -328,13 +531,17 @@ function follow(target) {
   S.sel = i; S.sub = k;
   refresh();
 }
-function openScene(id, i = 0, k = 0) {
-  Object.assign(S, { cur: id, sel: i, sub: k });
+// Without a step, goes back to where the writer last was in that scene.
+function openScene(id, i, k = 0) {
+  lastAt.set(S.cur, [S.sel, S.sub]);
+  const [sel, sub] = i === undefined ? lastAt.get(id) ?? [0, 0] : [i, k];
+  Object.assign(S, { cur: id, sel, sub });
   mode = 'edit';
   $('#app').classList.remove('drawer');
   save(); draw();
   $('#list').scrollTop = 0;
-  if (i || k) focusBox(i, k);
+  if (i !== undefined) focusBox(i, k);
+  else if (sel) $(`.step[data-i="${S.sel}"]`)?.scrollIntoView({ block: 'center' });
 }
 function addScene(chapter) {
   const old = scene(), id = slug('new scene', S.scenes);
@@ -379,9 +586,9 @@ function copyScene() {
   });
   openScene(id);
 }
-function askVariable() {
-  const name = prompt('Name for the new variable, such as mia_trust');
-  return name?.trim() ? slug(name, {}, 'variable') : null;
+async function askVariable() {
+  const name = await ask({ title: 'New variable', text: 'Variables count things such as trust or money.', label: 'Variable name', placeholder: 'mia_trust', ok: 'Add', check: v => v ? '' : 'Give the variable a name.' });
+  return name ? slug(name, {}, 'variable') : null;
 }
 
 // ---------- the library ----------
@@ -398,21 +605,26 @@ function drawLibrary() {
     h += Object.entries(people()).map(([id, c]) => `<section class="ent" data-kind="characters" data-id="${esc(id)}"><div class="row">${face(id)}${field('name', c.name, 'Character name', 'class="big"')}<input type="color" data-lib="color" value="${esc(/^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '#2440e0')}" aria-label="Name tag colour for ${esc(c.name)}"><small>${usedText(n('character', id))}</small>${dots('libMenu', `Options for ${esc(c.name)}`)}</div>
       <div class="tiles poses">${Object.entries(c.poses ?? {}).map(([p, pose]) => `<div class="tile" data-pose="${esc(p)}"><button class="pic" data-a="replace" aria-label="Replace the picture for ${esc(pose.name)}">${img(pose.image)}</button><div class="row">${field('pose', pose.name, 'Pose name')}${dots('poseMenu', `Options for ${esc(pose.name)}`)}</div><small>${usedText(n('pose', `${id}/${p}`))}</small></div>`).join('')}
       <button class="tile addtile" data-a="addFiles" data-what="pose">Add poses</button></div></section>`).join('')
-      + '<button class="out" data-a="addCharacter">Add a character</button>';
+      + '<div class="row"><button class="out" data-a="addCharacter">Add a character</button><button class="out" data-a="makeCharacter">Make a character</button></div>';
   }
   if (libTab === 'backgrounds') {
     h += `<div class="tiles wide">${Object.entries(places()).map(([id, b]) => `<div class="tile" data-kind="backgrounds" data-id="${esc(id)}"><button class="pic" data-a="replace" aria-label="Replace the picture for ${esc(b.name)}">${img(b.image)}</button><div class="row">${field('name', b.name, 'Background name')}${dots('libMenu', `Options for ${esc(b.name)}`)}</div><small>${usedText(n('background', id))}</small></div>`).join('')}
-      <button class="tile addtile" data-a="addFiles" data-what="backgrounds">Add backgrounds</button></div>`;
+      <button class="tile addtile" data-a="addFiles" data-what="backgrounds">Add backgrounds</button><button class="tile addtile" data-a="makeBackground">Make a background</button></div>`;
   }
   if (libTab === 'sounds') {
     const list = (kind, title, word) => `<h3>${title}</h3>${Object.entries(S.library[kind]).map(([id, m]) => `<div class="ent row" data-kind="${kind}" data-id="${esc(id)}"><button class="ic" data-a="listen" data-kind="${kind}" data-v="${esc(id)}" aria-label="Listen to ${esc(m.name)}">${PLAY}</button>${field('name', m.name, `Name of ${word}`, 'class="big"')}<small>${esc(m.file?.split('/').pop() ?? '')}<br>${usedText(n(kind === 'music' ? 'music' : 'sound', id))}</small>${dots('libMenu', `Options for ${esc(m.name)}`)}</div>`).join('')}<button class="out" data-a="addFiles" data-what="${kind}">Add ${title.toLowerCase()}</button>`;
     h += list('music', 'Music', 'the music') + list('sounds', 'Sounds', 'the sound') + '<p>Music loops until it changes. Sounds play once. Godot plays MP3, OGG and WAV files.</p>';
   }
   if (libTab === 'variables') {
-    h += `<p>Variables count things such as trust or money. Choices, jumps and gameplay can change them and check them.</p>${Object.entries(S.project.variables).map(([v, start]) => `<div class="ent row" data-kind="variables" data-id="${esc(v)}">${field('varName', v, 'Variable name', 'class="big" autocapitalize="off" autocorrect="off" spellcheck="false"')}<label>Starts at<input class="w90" data-lib="start" type="number" step="any" inputmode="decimal" value="${esc(start)}"></label><small>${usedText(n('variable', v))}</small><button class="ic" data-a="dropVariable" aria-label="Delete ${esc(v)}"${n('variable', v) ? ' disabled title="Still used"' : ''}>${CROSS}</button></div>`).join('')}<button class="out" data-a="addVariable">Add a variable</button>`;
+    h += `<p>Variables hold a number, such as trust or money, or text, such as a name. Choices, jumps, gameplay and questions can change them and check them.</p>${Object.entries(S.project.variables).map(([v, start]) => `<div class="ent row" data-kind="variables" data-id="${esc(v)}">${field('varName', v, 'Variable name', 'class="big" autocapitalize="off" autocorrect="off" spellcheck="false"')}<select class="w170" data-lib="kind" aria-label="Kind of ${esc(v)}"><option value="number"${textVar(v) ? '' : ' selected'}>Number</option><option value="text"${textVar(v) ? ' selected' : ''}>Text</option></select><label>Starts at${textVar(v)
+      ? `<input class="w170" data-lib="start" value="${esc(start)}" aria-label="Starting text">`
+      : `<input class="w90" data-lib="start" type="number" step="any" inputmode="decimal" value="${esc(start)}">`}</label>${n('variable', v) ? `<button class="tally" data-a="whereVar" data-id="${esc(v)}" aria-expanded="${openVar === v}">${usedText(n('variable', v))}</button>` : `<small>${usedText(0)}</small>`}<button class="ic" data-a="dropVariable" aria-label="Delete ${esc(v)}"${n('variable', v) ? ' disabled title="Still used"' : ''}>${CROSS}</button>${openVar === v ? usesOf(v) : ''}</div>`).join('')}<button class="out" data-a="addVariable">Add a variable</button>`;
   }
   $('#wide').innerHTML = `<div class="lib">${h}</div>`;
 }
+
+// Every step that changes or checks a variable, so a writer can find them in a long story.
+const usesOf = v => `<div class="uses">${variableUses(S, v).map(u => `<button data-a="open" data-id="${esc(u.id)}" data-i="${u.step}" data-k="${u.box}"><b>${esc(sceneName(u.id))}</b>Step ${u.step + 1}: ${u.role}</button>`).join('') || '<small>Nothing uses it yet.</small>'}</div>`;
 
 // Where a library control is: the kind ("characters"), the id and, for poses, the pose.
 function libSpot(e) {
@@ -424,13 +636,30 @@ function changeLibrary(edit, key) {
 }
 function libInput(e) {
   const { kind, id, pose } = libSpot(e), v = e.value;
-  if (e.dataset.lib === 'start') return change(() => { S.project.variables[id] = Number(v) || 0; }, 'start' + id);
+  if (e.dataset.lib === 'start') return change(() => { S.project.variables[id] = valueOf(id, v); }, 'start' + id);
+  if (e.dataset.lib === 'kind') return changeKind(id, v);
   if (e.dataset.lib === 'varName') return;
   changeLibrary(lib => {
     const what = lib[kind][id];
     if (e.dataset.lib === 'pose') what.poses[pose].name = v;
     else what[e.dataset.lib] = v;
   }, `lib${kind}${id}${pose}${e.dataset.lib}`);
+}
+// Changes every step of every scene, keeping scenes that don't change as they are.
+function everyStep(edit) {
+  for (const sid in S.scenes) {
+    const s = clone(S.scenes[sid]);
+    s.steps.forEach(edit);
+    if (JSON.stringify(s) !== JSON.stringify(S.scenes[sid])) S.scenes[sid] = s;
+  }
+}
+// Puts a variable name into {braces} wherever a step or a character says it.
+function renameBraces(x, from, to) {
+  const put = text => text.replaceAll(`{${from}}`, `{${to}}`);
+  for (const b of x.boxes ?? []) b.text = put(b.text);
+  for (const o of x.options ?? []) o.text = put(o.text);
+  if (x.prompt !== undefined) x.prompt = put(x.prompt);
+  for (const k in x.args ?? {}) if (typeof x.args[k] === 'string') x.args[k] = put(x.args[k]);
 }
 function renameVariable(from, wanted) {
   const to = slug(wanted, {}, '');
@@ -439,17 +668,47 @@ function renameVariable(from, wanted) {
   change(() => {
     S.project.variables = Object.fromEntries(Object.entries(S.project.variables).map(([k, v]) => [k === from ? to : k, v]));
     const point = r => { if (r?.var === from) r.var = to; };
-    for (const sid in S.scenes) {
-      const s = clone(S.scenes[sid]);
-      for (const x of s.steps) {
-        if (x.type === 'set' && x.var === from) x.var = to;
-        if (x.type === 'event' && x.save_as === from) x.save_as = to;
-        point(x.if);
-        for (const o of x.options ?? []) point(o.if);
-      }
-      if (JSON.stringify(s) !== JSON.stringify(S.scenes[sid])) S.scenes[sid] = s;
-    }
+    everyStep(x => {
+      if ((x.type === 'set' || x.type === 'ask') && x.var === from) x.var = to;
+      if (x.type === 'event' && x.save_as === from) x.save_as = to;
+      point(x.if);
+      for (const o of x.options ?? []) point(o.if);
+      renameBraces(x, from, to);
+    });
+    S.library = clone(S.library);
+    for (const c of Object.values(S.library.characters)) c.name = c.name.replaceAll(`{${from}}`, `{${to}}`);
   });
+  notice('');
+}
+// A variable’s kind decides what its starting value and its uses look like: "" for text, 0 for numbers.
+function changeKind(name, kind) {
+  const text = kind === 'text';
+  if (text === textVar(name)) return;
+  change(() => {
+    S.project.variables = { ...S.project.variables, [name]: text ? '' : 0 };
+    everyStep(x => {
+      if (x.type === 'set' && x.var === name) Object.assign(x, { op: text ? 'set' : x.op, value: valueOf(name, x.value) });
+      if (x.type === 'event' && x.save_as === name && text) x.save_as = '';
+      for (const r of [x.if, ...(x.options ?? []).map(o => o.if)]) if (r?.var === name) Object.assign(r, text ? { op: '==', value: '' } : { op: '>=', value: 1 });
+    });
+  });
+}
+
+// Made pictures are drawn from their look, so each one can be drawn again. Only pictures still at the made path are redrawn.
+function madePictures(kind, id, item) {
+  const bytes = text => new TextEncoder().encode(text);
+  if (kind === 'characters') return Object.entries(item.poses ?? {}).filter(([p, pose]) => pose.image === `art/characters/${id}/${p}.svg`).map(([p, pose]) => [pose.image, bytes(character(item.look, p))]);
+  return item.image === `art/backgrounds/${id}.svg` ? [[item.image, bytes(background(item.look.kind, item.look.time, item.look.palette))]] : [];
+}
+const cantKeep = err => notice(`The files couldn’t be saved on this device (${err.message}).`);
+// Saves files ([path, bytes]) and puts them in the library as one change. S.replaced holds the
+// bytes of files that were replaced since the editor opened, so undo brings the old ones back.
+async function keepFiles(files, edit) {
+  const before = { ...S.replaced };
+  for (const [path] of files) if (assets.has(path)) before[path] ??= assets.get(path);
+  try { for (const [path, data] of files) await addAsset(path, data); } catch (err) { return cantKeep(err); }
+  S = { ...S, replaced: before };
+  change(() => { S.replaced = { ...before, ...Object.fromEntries(files) }; S.library = clone(S.library); edit(S.library); });
   notice('');
 }
 
@@ -513,16 +772,14 @@ async function takeFiles(files, { kind, id, pose, replace }) {
       writes.push([path, data]);
     }
   }
-  try { for (const [path, data] of writes) await addAsset(path, data); } catch (err) { return notice(`The files couldn’t be saved on this device (${err.message}).`); }
-  change(() => { S.library = lib; });
-  notice('');
+  await keepFiles(writes, into => Object.assign(into, lib));
 }
 const libActions = {
-  addCharacter() {
-    const name = prompt('What is the character called?');
-    if (!name?.trim()) return;
+  async addCharacter() {
+    const name = await ask({ title: 'New character', label: 'What is the character called?', placeholder: 'Mia', ok: 'Add', check: v => v ? '' : 'Give the character a name.' });
+    if (!name) return;
     const id = slug(name, people(), 'character');
-    changeLibrary(lib => { lib.characters[id] = { name: name.trim(), color: COLORS[Object.keys(lib.characters).length % COLORS.length], poses: {} }; });
+    changeLibrary(lib => { lib.characters[id] = { name, color: COLORS[Object.keys(lib.characters).length % COLORS.length], poses: {} }; });
   },
   addFiles(e) {
     const what = e.dataset.what, spot = what === 'pose' ? { ...libSpot(e), kind: 'characters' } : { kind: what };
@@ -535,21 +792,45 @@ const libActions = {
   libMenu(e) {
     const { kind, id } = libSpot(e), word = { characters: 'character', backgrounds: 'background', music: 'music', sounds: 'sound' }[kind];
     const n = usage(S).get(`${word}:${id}`) ?? 0, audio = kind === 'music' || kind === 'sounds';
-    pop(e, [...(kind === 'characters' ? [] : [['replace', audio ? 'Replace the file' : 'Replace the picture']]),
+    const made = S.library[kind][id]?.look;
+    pop(e, [...(made ? [['look', kind === 'characters' ? 'Change how they look' : 'Change how it looks']] : []), ...(kind === 'characters' ? [] : [['replace', audio ? 'Replace the file' : 'Replace the picture']]),
       ['delete', n ? `Can’t delete: ${usedText(n).toLowerCase()}` : 'Delete', false, !!n]], '', what => {
+      if (what === 'look') return libActions.changeLook(e);
       if (what === 'replace') return libActions.replace(e);
       changeLibrary(lib => { delete lib[kind][id]; });
     });
   },
   poseMenu(e) {
     const { id, pose } = libSpot(e), n = usage(S).get(`pose:${id}/${pose}`) ?? 0;
-    pop(e, [['replace', 'Replace the picture'], ['delete', n ? `Can’t delete: ${usedText(n).toLowerCase()}` : 'Delete this pose', false, !!n]], '', what => {
+    pop(e, [['replace', 'Replace the picture'], ['fit', 'Size and place'], ['delete', n ? `Can’t delete: ${usedText(n).toLowerCase()}` : 'Delete this pose', false, !!n]], '', what => {
       if (what === 'replace') return libActions.replace(e);
+      if (what === 'fit') return fitPose(id, pose);
       changeLibrary(lib => { delete lib.characters[id].poses[pose]; });
     });
   },
-  addVariable() {
-    const id = askVariable();
+  async makeCharacter() {
+    const made = await designCharacter(randomLook(), '');
+    if (!made) return;
+    const id = slug(made.name, people(), 'character');
+    const next = { name: made.name, color: COLORS[Object.keys(people()).length % COLORS.length], look: made.look, poses: Object.fromEntries(POSES.map(([p, name]) => [p, { name, image: `art/characters/${id}/${p}.svg` }])) };
+    await keepFiles(madePictures('characters', id, next), lib => { lib.characters[id] = next; });
+  },
+  async makeBackground() {
+    const made = await designBackground(randomBackground(), '');
+    if (!made) return;
+    const id = slug(made.name, places(), 'background');
+    const next = { name: made.name, image: `art/backgrounds/${id}.svg`, look: made.look };
+    await keepFiles(madePictures('backgrounds', id, next), lib => { lib.backgrounds[id] = next; });
+  },
+  async changeLook(e) {
+    const { kind, id } = libSpot(e), item = S.library[kind][id];
+    const made = await (kind === 'characters' ? designCharacter : designBackground)(item.look);
+    if (!made) return;
+    const next = { ...item, look: made.look };
+    await keepFiles(madePictures(kind, id, next), lib => { lib[kind][id] = next; });
+  },
+  async addVariable() {
+    const id = await askVariable();
     if (id) change(() => { S.project.variables = { ...S.project.variables, [id]: S.project.variables[id] ?? 0 }; });
   },
   dropVariable(e) {
@@ -558,9 +839,47 @@ const libActions = {
   },
 };
 
+// Sizing a pose. The picture is shown on a stage, so the writer sees where it will sit.
+let fitting = { id: '', pose: '', where: 'center' };
+const FIT_PLACES = [['left', 'Left'], ['center', 'Middle'], ['right', 'Right']];
+const FIT_ACTIONS = [['size-', 'Smaller'], ['size+', 'Bigger'], ['lift+', 'Higher'], ['lift-', 'Lower'], ['reset', 'Reset']];
+function fitPose(id, pose) {
+  fitting = { id, pose, where: 'center' };
+  dialog(fitHtml(), [['done', 'Done', 'pri']], 'fit').then(closeDialog);
+}
+function fitHtml() {
+  const { id, pose, where } = fitting, c = people()[id], p = c.poses[pose], fit = fitOf(p), bg = Object.keys(places())[0];
+  return `<h2>Size and place ${esc(p.name)}</h2>
+  <p class="hint">Set this once. It applies wherever this pose is shown.</p>
+  <div class="stage">${img(places()[bg]?.image, 'back')}<div class="who ${where}" style="${fitStyle(p)}">${sprite(id, pose, '')}</div></div>
+  <div class="row" role="group" aria-label="Where to preview">${FIT_PLACES.map(([v, t]) => `<button class="out" data-fit="where" data-v="${v}" aria-pressed="${where === v}">${t}</button>`).join('')}</div>
+  <div class="row" role="group" aria-label="Adjust">${FIT_ACTIONS.map(([v, t]) => `<button class="out" data-fit="${v}">${t}</button>`).join('')}</div>
+  <p class="hint">Size ${Math.round(fit.size * 100)}%, height ${fit.lift}%.</p>
+  <div class="row"><button class="out" data-fit="copy">Use these for every pose of ${esc(c.name)}</button></div>`;
+}
+function fitStep(b) {
+  const { id, pose } = fitting, k = b.dataset.fit;
+  if (k === 'where') fitting.where = b.dataset.v;
+  else if (k === 'copy') changeLibrary(lib => { const poses = lib.characters[id].poses, fit = fitOf(poses[pose]); for (const p in poses) poses[p] = setFit(poses[p], fit); });
+  else changeLibrary(lib => { const poses = lib.characters[id].poses; poses[pose] = setFit(poses[pose], adjust(fitOf(poses[pose]), k)); }, `fit${id}${pose}`);
+  $('#dlg .dbody').innerHTML = fitHtml();
+  $$('#dlg [data-fit]').find(x => x.dataset.fit === k && x.dataset.v === b.dataset.v)?.focus();
+}
+
 // ---------- buttons ----------
+// What the find and read-through views need from the editor.
+const tools = {
+  story: () => S,
+  chapter: () => chapterOf(S.cur).id,
+  commit: next => change(() => Object.assign(S, { project: next.project, scenes: next.scenes })),
+  open: (id, i, k) => openScene(id, i, k),
+};
 const A = {
-  open: e => openScene(e.dataset.id, +(e.dataset.i ?? 0), +(e.dataset.k ?? 0)),
+  open: e => openScene(e.dataset.id, ...(e.dataset.i ? [+e.dataset.i, +(e.dataset.k ?? 0)] : [])),
+  whereVar: e => { openVar = openVar === e.dataset.id ? '' : e.dataset.id; drawLibrary(); },
+  scope: e => { mapAll = e.dataset.v === 'story'; mapZoom = 0; drawMap(); },
+  zoom: e => { mapZoom = e.dataset.v === 'fit' ? 0 : Math.min(1.5, Math.max(0.2, (mapZoom || mapNow) * (e.dataset.v === 'in' ? 1.25 : 0.8))); drawMap(); },
+  writing: e => { writing = e.dataset.v; localStorage.setItem('vn-write', writing); draw(); },
   view: e => { mode = e.dataset.v; libTab = e.dataset.tab ?? libTab; draw(); $('#wide').scrollTop = 0; },
   listen: e => { const file = S.library[e.dataset.kind][e.dataset.v]?.file; if (urls.has(file)) { sample.src = urls.get(file); sample.play().catch(() => {}); } },
   drawer: () => $('#app').classList.toggle('drawer'),
@@ -579,8 +898,17 @@ const A = {
   },
   addBox: (e, s, i) => addBox(i, s.boxes.length),
   boxMenu(e, s, i) {
-    const k = +e.closest('.tb').dataset.k, n = s.boxes.length;
-    pop(e, [...(k ? [['split', 'Start a new group here'], ['up', 'Move up']] : []), ...(k < n - 1 ? [['down', 'Move down']] : []), ['delete', n > 1 ? 'Delete text box' : 'Clear text']], '', what => {
+    // Opening the menu moves focus, so the selection is remembered first.
+    const k = +e.closest('.tb').dataset.k, n = s.boxes.length, ta = e.closest('.tb').querySelector('textarea'), at = [ta.selectionStart, ta.selectionEnd];
+    pop(e, [['bold', 'Bold'], ['italic', 'Italic'], ['variable', 'Insert a variable'], ...(k ? [['split', 'Start a new group here'], ['up', 'Move up']] : []), ...(k < n - 1 ? [['down', 'Move down']] : []), ['delete', n > 1 ? 'Delete text box' : 'Clear text']], '', what => {
+      if (what === 'bold') return wrapInBox(i, k, at, '**');
+      if (what === 'italic') return wrapInBox(i, k, at, '*');
+      if (what === 'variable') return pop(e, [...Object.keys(S.project.variables).map(v => [v, esc(v)]), ['+new', 'New variable…']], '', async name => {
+        const v = name === '+new' ? await askVariable() : name;
+        if (!v) return;
+        const put = `{${v}}`;
+        writeInBox(i, k, at, put, [at[0] + put.length, at[0] + put.length], () => { S.project.variables = { ...S.project.variables, [v]: S.project.variables[v] ?? 0 }; });
+      });
       if (what === 'delete' && n > 1) return removeBox(i, k);
       change(x => {
         const boxes = x.steps[i].boxes;
@@ -600,7 +928,8 @@ const A = {
   stepMenu(e, s, i) {
     const steps = scene().steps, above = steps[i - 1];
     pop(e, [
-      ...(s.type === 'text' && above?.type === 'text' && above.character === s.character ? [['join', 'Join to the group above']] : []),
+      // A group with its own background or music keeps them, so it can’t be joined onto the group above.
+      ...(s.type === 'text' && above?.type === 'text' && above.character === s.character && !s.background && !s.music ? [['join', 'Join to the group above']] : []),
       ['copy', 'Duplicate'], ...(i ? [['up', 'Move up']] : []), ...(i < steps.length - 1 ? [['down', 'Move down']] : []), ['delete', 'Delete'],
     ], '', what => change(x => {
       const a = x.steps, to = i + (what === 'up' ? -1 : 1);
@@ -612,6 +941,18 @@ const A = {
   },
   addOption: (e, s, i) => { change(x => x.steps[i].options.push(newOption())); $(`#op${i}-${s.options.length}`).focus(); },
   removeOption: (e, s, i) => { const n = +e.closest('.opt').dataset.n; change(x => x.steps[i].options.splice(n, 1)); },
+  addSetting: (e, s, i) => {
+    const args = s.args ?? {}, n = Object.keys(args).length;
+    let name = 'setting', k = 2;
+    while (name in args) name = `setting_${k++}`;
+    change(x => { x.steps[i].args = { ...(x.steps[i].args ?? {}), [name]: 0 }; });
+    $(`#ar${i}-${n}`)?.focus({ preventScroll: true });
+  },
+  removeSetting: (e, s, i) => {
+    const n = +e.closest('.opt').dataset.n;
+    change(x => { x.steps[i].args = Object.fromEntries(Object.entries(x.steps[i].args ?? {}).filter((_, j) => j !== n)); });
+    $(`.step[data-i="${i}"] [data-a="addSetting"]`)?.focus({ preventScroll: true });
+  },
   sceneMenu(e) {
     const ch = chapterOf(S.cur), n = ch.scenes.indexOf(S.cur), others = S.project.chapters.filter(c => c !== ch);
     pop(e, [['start', S.project.start === S.cur ? 'The story starts here' : 'Start the story here', S.project.start === S.cur],
@@ -631,25 +972,30 @@ const A = {
   chapterMenu(e) {
     const all = S.project.chapters, n = all.findIndex(c => c.id === e.dataset.c), ch = all[n];
     pop(e, [['rename', 'Rename'], ['add', 'Add a scene'], ...(n ? [['up', 'Move up']] : []), ...(n < all.length - 1 ? [['down', 'Move down']] : []),
-      ['delete', `Delete with its ${ch.scenes.length === 1 ? 'scene' : `${ch.scenes.length} scenes`}`, false, all.length < 2]], '', what => {
+      ['delete', `Delete with its ${ch.scenes.length === 1 ? 'scene' : `${ch.scenes.length} scenes`}`, false, all.length < 2]], '', async what => {
       if (what === 'add') return addScene(ch.id);
       if (what === 'rename') {
-        const name = prompt('New name for this chapter', ch.name);
-        if (name?.trim()) change(() => { S.project.chapters[n].name = name.trim(); });
+        const name = await ask({ title: 'Rename chapter', label: 'Chapter name', value: ch.name, ok: 'Rename', check: v => v ? '' : 'Give the chapter a name.' });
+        if (name) change(() => { S.project.chapters[n].name = name; });
       }
       if (what === 'up' || what === 'down') change(() => { const c = S.project.chapters, to = n + (what === 'up' ? -1 : 1); [c[n], c[to]] = [c[to], c[n]]; });
-      if (what === 'delete' && confirm(`Delete “${ch.name}” and its ${ch.scenes.length} ${ch.scenes.length === 1 ? 'scene' : 'scenes'}? Links to them will carry on to the next step instead. You can undo this.`)) {
+      if (what === 'delete' && await sure({ title: `Delete “${ch.name}”?`, text: `${ch.scenes.length === 1 ? 'Its one scene' : `Its ${ch.scenes.length} scenes`} will go too. Links to them will carry on to the next step instead. You can undo this.`, ok: 'Delete', danger: true })) {
         change(() => { S.project.chapters.splice(n, 1); relink(Object.fromEntries(ch.scenes.map(id => [id, '']))); });
       }
     });
   },
-  storyMenu: e => pop(e, [['chapter', 'Add a chapter'], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []), ['import', 'Open a story zip'], ['new', 'Start a new story'], ['sample', 'Open the sample story']], '',
-    what => ({ import: () => $('#file').click(), chapter: addChapter, new: newStory, sample: openSample, sync: () => syncSettings(), export: exportStory })[what]()),
+  storyMenu: e => pop(e, [['#', 'This story'], ['chapter', 'Add a chapter'], ['find', 'Find and replace'], ['read', 'Read it through'], ['versions', 'Earlier versions'],
+    ['-'], ['#', 'Share and test'], ['webpage', 'Make a copy to share'], ['notes', notesLabel(S.project.title || 'Untitled story')], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []),
+    ['-'], ['#', 'All stories'], ['shelf', 'My stories'], ['-'], ['help', 'How to write a story']], 'menu', what => {
+    e.focus({ preventScroll: true });
+    ({ shelf: openShelf, help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), versions: openVersions, chapter: addChapter, webpage: makeWebPage, notes: () => openReaderNotes({ story: () => S, modal, esc, openScene }), sync: () => syncSettings(), export: exportStory })[what]();
+  }),
+  help: () => openHelp(),
+  shelf: openShelf,
   sync: () => runSync(),
   export: exportStory,
   ...libActions,
-  play: () => play(),
-  stop: () => stop(),
+  play: e => play(e.dataset.start !== undefined),
 };
 // Copies need ids of their own.
 const renew = s => ({ ...s, id: newId('s'), ...(s.boxes && { boxes: s.boxes.map(b => newBox(b.text)) }), ...(s.options && { options: s.options.map(o => ({ ...o, id: newId('o') })) }) });
@@ -659,28 +1005,55 @@ const typed = { // (step, value, box or option number)
   text: (s, v, n) => { s.boxes[n].text = v; },
   prompt: (s, v) => { s.prompt = v; },
   optionText: (s, v, n) => { s.options[n].text = v; },
-  value: (s, v) => { s.value = Number(v) || 0; },
-  optionValue: (s, v, n) => { s.options[n].if.value = Number(v) || 0; },
-  jumpValue: (s, v) => { s.if.value = Number(v) || 0; },
+  value: (s, v) => { s.value = valueOf(s.var, v); },
+  optionValue: (s, v, n) => { s.options[n].if.value = valueOf(s.options[n].if.var, v); },
+  jumpValue: (s, v) => { s.if.value = valueOf(s.if.var, v); },
+  seconds: (s, v) => { s.seconds = Math.max(0.1, Number(v) || 0); },
+  default: (s, v) => { s.default = v; },
   name: (s, v) => { s.name = v; },
+  argValue: (s, v, n) => { const [name, old] = Object.entries(s.args)[n]; s.args = withSetting(s.args, n, name, typeof old === 'number' ? Number(v) || 0 : v); },
 };
 const chosen = {
   op: (s, v) => { s.op = v; },
-  var: (s, v) => { s.var = v; },
+  var: (s, v) => { s.var = v; s.value = valueOf(v, s.value); if (textVar(v)) s.op = 'set'; },
+  askVar: (s, v) => { s.var = v; },
+  effect: (s, v) => { s.effect = v; },
   saveAs: (s, v) => { s.save_as = v; },
   optionTo: (s, v, n) => { s.options[n].to = v; },
+  optionOnce: (s, v, n) => { if (v) s.options[n].once = true; else delete s.options[n].once; },
+  limit: (s, v) => { if (v === '') { delete s.seconds; delete s.timeout; } else s.seconds = Number(v); },
+  timeout: (s, v) => { if (v) s.timeout = v; else delete s.timeout; },
   optionIf: (s, v, n) => setRule(s.options[n], v),
   optionOp: (s, v, n) => { s.options[n].if.op = v; },
   jumpIf: (s, v) => setRule(s, v),
   jumpOp: (s, v) => { s.if.op = v; },
   jumpTo: (s, v) => { s.to = v; },
   sound: (s, v) => { s.sound = v; remember('sound', v); },
+  argKind: (s, v, n) => { const [name, old] = Object.entries(s.args)[n]; s.args = withSetting(s.args, n, name, kindValue(v, old)); },
+  argVar: (s, v, n) => { const [name] = Object.entries(s.args)[n]; s.args = withSetting(s.args, n, name, `{${v}}`); },
 };
+// A setting keeps its place in the list when it is renamed or changed.
+const withSetting = (args, n, name, value) => Object.fromEntries(Object.entries(args).map(([k, v], j) => j === n ? [name, value] : [k, v]));
+// A new kind starts from the old value where it can: a number stays a number, text keeps its words.
+function kindValue(kind, old) {
+  if (kind === 'number') return typeof old === 'number' ? old : 0;
+  if (kind === 'text') return variableRef(old) ? '' : String(old);
+  return `{${Object.keys(S.project.variables)[0] ?? ''}}`;
+}
+// A setting can be renamed, but not to a name another setting has, and not to nothing.
+function renameSetting(e) {
+  const i = +e.closest('.step').dataset.i, n = +e.closest('.opt').dataset.n, name = e.value;
+  const names = Object.keys(scene().steps[i].args ?? {});
+  if (name === names[n]) return;
+  if (!name.trim()) { draw(); return notice('A setting needs a name.'); }
+  if (names.includes(name)) { draw(); return notice(`There is already a setting called “${name}”.`); }
+  change(s => { const old = s.steps[i].args ?? {}; s.steps[i].args = withSetting(old, n, name, Object.values(old)[n]); });
+}
 function setRule(holder, v) {
   if (!v) delete holder.if;
-  else if (holder.if?.var !== v) holder.if = { var: v, op: '>=', value: 1 };
+  else if (holder.if?.var !== v) holder.if = textVar(v) ? { var: v, op: '==', value: '' } : { var: v, op: '>=', value: 1 };
 }
-document.addEventListener('input', ev => {
+document.addEventListener('input', async ev => {
   const e = ev.target, a = e.dataset.a;
   if (e.id === 'find') return drawSide();
   if (e.id === 'popfind') {
@@ -691,6 +1064,7 @@ document.addEventListener('input', ev => {
   if (e.dataset.lib) return libInput(e);
   if (e.id === 'title') { change(s => { s.title = e.value; }, 'title' + S.cur); return drawSide(); }
   if (e.id === 'story') return change(() => { S.project.title = e.value; }, 'story');
+  if (a === 'notes') { change(s => { s.notes = e.value; }, 'notes' + S.cur); return grow(e); }
   const step = e.closest('.step'), i = +(step?.dataset.i ?? -1), n = +(e.closest('.opt')?.dataset.n ?? e.closest('.tb')?.dataset.k ?? 0);
   if (typed[a]) {
     if (a === 'name') e.value = e.value.toLowerCase().replace(/[^a-z0-9_]/g, '_');
@@ -698,20 +1072,25 @@ document.addEventListener('input', ev => {
     if (e.tagName === 'TEXTAREA') grow(e);
     return;
   }
+  if (e.type === 'checkbox') return change(s => chosen[a](s.steps[i], e.checked, n));
   if (e.tagName !== 'SELECT') return;
   let value = e.value;
   if (value === '+new') {
-    value = askVariable();
+    // A new variable is a number, except for an ask step, which needs text.
+    const text = scene().steps[i]?.type === 'ask';
+    value = await askVariable();
     if (value === null) return draw();
-    change(s => { S.project.variables[value] ??= 0; chosen[a](s.steps[i], value, n); });
+    change(s => { S.project.variables[value] ??= text ? '' : 0; chosen[a](s.steps[i], value, n); });
   } else if (a === 'next') change(s => { s.next = value; });
   else if (a === 'music') change(s => { (step ? s.steps[i] : s).music = value; });
+  else if (a === 'mood') change(s => { s.mood = value; });
   else if (chosen[a]) change(s => chosen[a](s.steps[i], value, n));
   $(`${step ? `.step[data-i="${i}"] ` : ''}${e.closest('.opt') ? `.opt[data-n="${n}"] ` : ''}select[data-a="${a}"]`)?.focus({ preventScroll: true });
 });
 document.addEventListener('change', async ev => {
   const e = ev.target;
   if (e.dataset.lib === 'varName') return renameVariable(libSpot(e).id, e.value);
+  if (e.dataset.a === 'argName') return renameSetting(e);
   if (e.id === 'pick' && e.files.length && picking) { picking([...e.files]); picking = null; return; }
   if (e.id === 'sid') {
     const others = { ...S.scenes };
@@ -723,16 +1102,57 @@ document.addEventListener('change', async ev => {
   if (e.id === 'title' && /^new_scene(_\d+)?$/.test(S.cur) && e.value.trim()) renameScene(S.cur, slug(e.value, S.scenes));
   if (e.id === 'file' && e.files[0]) {
     const file = e.files[0];
-    await openZip(() => file.arrayBuffer(), `Open ${file.name}? It replaces the story in the editor${unexported ? ', including changes you haven’t exported' : ''}.`);
+    await openZip(() => file.arrayBuffer());
     e.value = '';
   }
 });
+
+// The Text view (scriptview.js) reads and changes the scene through this.
+const scriptHost = {
+  story: () => S, scene, sceneId: () => S.cur,
+  change: (edit, key) => change(edit, key),
+  select: (step, box) => { S.sel = step; S.sub = box; refresh(); },
+  addSpeaker,
+  addVariable,
+  makeScene,
+  face,
+  openHelp: () => modal(TEXT_HELP, [['ok', 'Done']], 'wide', () => true),
+};
+// A new character from a line the writer typed, and the text read again so that line now speaks.
+function addSpeaker(name, text) {
+  const id = slug(name, people());
+  change(s => {
+    S.library = clone(S.library);
+    S.library.characters[id] = { name, color: COLORS[Object.keys(people()).length % COLORS.length], poses: {} };
+    Object.assign(s, fromScript(text, s, S).scene);
+  }, 'speaker' + id);
+  keepText(scene(), text);
+}
+// A variable a line uses, made with the text that was typed so the line reads it at once.
+function addVariable(name, text, typed) {
+  change(s => {
+    S.project.variables[name] ??= text ? '' : 0;
+    Object.assign(s, fromScript(typed, s, S).scene);
+  }, 'variable' + name);
+  keepText(scene(), typed);
+}
+// A scene that a line goes to, made in the same chapter as the scene being written.
+function makeScene(id) {
+  if (!/^[a-z0-9_]+$/.test(id) || S.scenes[id]) return notice(`“${id}” can’t be a scene name yet. Use small letters, numbers and underscores.`);
+  const old = scene(), chapter = chapterOf(S.cur).id, title = id.replace(/_/g, ' ');
+  change(() => {
+    S.project.chapters.find(c => c.id === chapter).scenes.push(id);
+    S.scenes[id] = { id, title: title[0].toUpperCase() + title.slice(1), background: old.background, music: old.music, next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] };
+  }, 'make' + id);
+  drawSide();
+}
 
 // ---------- taps and keys ----------
 document.addEventListener('click', ev => {
   if (ev.target.closest('#dlg')) {
     const b = ev.target.closest('[data-dlg]');
     if (b) reply(b.dataset.dlg);
+    if (ev.target.closest('[data-fit]')) fitStep(ev.target.closest('[data-fit]'));
     return;
   }
   const pick = ev.target.closest('[data-pick]');
@@ -749,12 +1169,7 @@ document.addEventListener('click', ev => {
     closePop();
     if (same) return;
   }
-  if (player) {
-    const option = ev.target.closest('[data-option]'), result = ev.target.closest('[data-result]');
-    if (ev.target.id === 'hit') return showPlay(player.advance());
-    if (option) return showPlay(player.choose(+option.dataset.option));
-    if (result) return showPlay(player.finishEvent(+result.dataset.result));
-  }
+  if (player) return player.click(ev);
   if ($('#app').classList.contains('drawer') && !ev.target.closest('#side, #menu')) return $('#app').classList.remove('drawer');
   follow(ev.target);
   const e = ev.target.closest('button[data-a]'), i = +(e?.closest('.step')?.dataset.i ?? 0);
@@ -766,9 +1181,10 @@ document.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); $('#dlg .btns .pri')?.click(); }
     return;
   }
+  if (!$('#shelf').hidden) return;
+  if (player) return player.key(ev);
   if (ev.key === 'Escape') {
     if (popped) { const { from } = popped; closePop(); from.focus(); }
-    else if (player) stop();
     else $('#app').classList.remove('drawer');
     return;
   }
@@ -868,70 +1284,84 @@ document.addEventListener('pointerup', drop);
 document.addEventListener('pointercancel', drop);
 
 // ---------- playing ----------
-const tune = new Audio(), sample = new Audio();
-tune.loop = true;
-let playing = 'none';
-function play() {
-  player = new Runner(S);
-  $('#play').classList.add('open');
-  showPlay(player.start(S.cur, S.sel, S.sub));
-}
-function showPlay(beat) {
-  $('#play').innerHTML = `<div class="stage">${stage(player, beat, true)}${beat.type === 'text' ? '<button id="hit" aria-label="Next"></button>' : ''}</div><div class="bar"><button data-a="stop">Close</button><span>Music: ${esc(tuneName(player.music))}</span>${Object.entries(player.vars).map(([k, v]) => `<span>${esc(k)}: ${esc(v)}</span>`).join('')}</div>`;
-  $('#play').querySelector('#hit, .opts button, .bar button').focus({ preventScroll: true });
-  for (const id of beat.sounds ?? []) {
-    const url = urls.get(sounds()[id]?.file);
-    if (url) new Audio(url).play().catch(() => {});
-  }
-  if (player.music === playing) return;
-  playing = player.music;
-  tune.pause();
-  const url = urls.get(tunes()[playing]?.file);
-  if (url) { tune.src = url; tune.play().catch(() => {}); }
+// The play view is in play.js. This is what it is given from the editor.
+const sample = new Audio();
+const host = {
+  root: $('#play'),
+  stage, esc, tuneName,
+  soundFile: id => urls.get(sounds()[id]?.file),
+  tuneFile: id => urls.get(tunes()[id]?.file),
+  edit: (id, i, k) => { stop(); openScene(id, i, k); },
+  close: () => { stop(); $('[data-a="play"].pri')?.focus({ preventScroll: true }); },
+};
+function play(fromStart) {
+  stop();
+  player = new Play(S, host, fromStart ? { id: S.project.start, step: 0, box: 0 } : { id: S.cur, step: S.sel, box: S.sub });
 }
 function stop() {
+  player?.close();
   player = null;
-  playing = 'none';
-  tune.pause();
-  $('#play').className = '';
-  $('#play').innerHTML = '';
 }
 
 // ---------- opening and exporting ----------
 async function exportStory() {
+  if (await sendZip(S, assets)) { unexported = false; save(); refresh(); }
+}
+// Makes a zip of a story, then shares it or downloads it. False if it was not sent.
+async function sendZip(story, files) {
   const when = new Date(), two = n => String(n).padStart(2, '0');
-  const name = `${slug(S.project.title)}-${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}-${two(when.getHours())}${two(when.getMinutes())}.zip`;
-  const file = new File([toZip(S, assets)], name, { type: 'application/zip' });
+  const name = `${slug(story.project.title)}-${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}-${two(when.getHours())}${two(when.getMinutes())}.zip`;
+  const file = new File([toZip(story, files)], name, { type: 'application/zip' });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); } catch (e) {
       if (e.name !== 'AbortError') notice(`The story could not be exported (${e.message}).`);
-      return;
+      return false;
     }
   } else {
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
-  unexported = false;
-  save(); refresh();
+  return true;
 }
-async function openZip(read, question) {
-  if (question && !confirm(question)) return;
+// One .html file that plays the story in any browser, with its pictures and sounds inside.
+async function makeWebPage() {
+  const kind = await modal(`<h2>Who is the copy for?</h2><p>A copy for friends to test has an “Unclear?” button on each line. They can mark the lines that confuse them and send the list back to you.</p>`,
+    [['testers', 'For friends to test', 'pri'], ['readers', 'Just to read']], '', v => v, null);
+  if (!kind) return;
+  const bytes = [...usedFiles(S.library)].reduce((n, path) => n + (assets.get(path)?.length ?? 0), 0);
+  const mb = bytes * 4 / 3 / 1e6;
+  if (mb > 25 && !await sure({ title: 'Make a large copy?', text: `It will be about ${Math.round(mb)} MB, because it holds every picture and sound the story uses.`, ok: 'Make it' })) return;
+  try {
+    const file = new File([await toWebPage(S, assets, { testers: kind === 'testers' })], `${slug(S.project.title, {}, 'story')}.html`, { type: 'text/html' });
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
+    else {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') notice(`The copy could not be made (${e.message}).`);
+  }
+}
+// Opens a zip as a story of its own on the shelf.
+async function openZip(read) {
   try {
     const { story, assets: files } = await fromZip(new Uint8Array(await read()));
-    await replaceStory(story, files);
+    await addStory(story, files);
   } catch (e) { notice(e.message); }
 }
 async function replaceStory(story, files) {
   await saving;
   clearTimeout(saveTimer);
+  try { await versions.keepOrFail(S, assets); } catch (e) { await saveNow(); return notice(e.message); }
   const next = { ...story, cur: story.project.start, sel: 0, sub: 0 };
   await store.replaceAll(story, files, { cur: next.cur, sel: 0, sub: 0, unexported: false, unsynced: true });
-  // Another story: the next sync asks which story to keep.
+  // The story was replaced, so the next sync asks which one to keep.
   syncBase = null;
   await store.setSync('base', null);
   S = next;
-  past = []; future = []; unexported = false; unsynced = true; mode = 'edit';
+  past = []; future = []; unexported = false; unsynced = true; changedAt = Date.now(); mode = 'edit';
   setAssets(files);
   $('#app').classList.remove('drawer');
   notice('');
@@ -943,21 +1373,73 @@ const sampleZip = async () => {
   if (!reply.ok) throw new Error('The sample story could not be loaded.');
   return reply.arrayBuffer();
 };
-const losing = () => unexported ? 'You have changes that aren’t exported, and they will be lost. ' : '';
-const openSample = () => openZip(sampleZip, `${losing()}Replace the story in the editor with the sample?`);
-function newStory() {
-  const title = prompt(`${losing()}Characters, backgrounds and music are kept. What is the new story called?`);
-  if (!title?.trim()) return;
-  const id = 'scene_1';
-  replaceStory({
-    project: { format: FORMAT, title: title.trim(), start: id, variables: {}, chapters: [{ id: 'ch01', name: 'One', scenes: [id] }] },
-    library: S.library,
-    scenes: { [id]: { id, title: 'Scene 1', background: Object.keys(places())[0] ?? '', music: 'none', next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] } },
-  }, assets);
+const openSample = () => openZip(sampleZip);
+// A story with nothing in it, or with the pictures and sounds kept. Offers to export changes first.
+async function newStory(draft = {}) {
+  const begin = await modal(`<h2>Start a new story</h2>
+    <label>Story title<input id="dlg-field" value="${esc(draft.title ?? '')}" placeholder="Name the story"></label>
+    <fieldset><legend>What to begin with</legend>
+    ${[['scene', 'A first scene with the characters here. You pick who, where and what they say'], ['library', 'An empty story, with the pictures and sounds already here'], ['bare', 'An empty story, with nothing in it']]
+    .map(([v, t]) => `<label class="radio"><input type="radio" name="begin" value="${v}"${v === (draft.how ?? 'scene') ? ' checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>
+    <p class="bad" id="dlg-bad" role="alert" hidden></p>`,
+  [['start', 'Start the story', 'pri'], ['cancel', 'Cancel']], '', () => {
+    const title = $('#dlg-field').value.trim(), how = $('input[name=begin]:checked').value;
+    return title ? { title, how } : complain('Give the story a name.');
+  }, null);
+  if (!begin) return;
+  if (begin.how === 'scene') {
+    const story = await startSheet({ library: S.library, title: begin.title, esc, face, picture: img });
+    return story ? addStory(story, assets) : newStory(begin);
+  }
+  const bare = begin.how === 'bare', id = 'scene_1', empty = { characters: {}, backgrounds: {}, music: {}, sounds: {} };
+  addStory({
+    project: { format: FORMAT, title: begin.title, start: id, variables: {}, chapters: [{ id: 'ch01', name: 'One', scenes: [id] }] },
+    library: bare ? empty : S.library,
+    scenes: { [id]: { id, title: 'Scene 1', background: bare ? '' : Object.keys(places())[0] ?? '', music: 'none', next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] } },
+  }, bare ? new Map() : assets);
 }
-function addChapter() {
-  const name = prompt('What is the new chapter called?');
-  if (!name?.trim()) return;
+// ---------- stories on the shelf ----------
+// Opening another story starts the editor again on it, so nothing from this one (undo, pictures, the
+// open scene) carries over. Everything is saved first, and the scene and line of each story are kept.
+async function switchTo(id) {
+  if (id === storyId) return;
+  await saveNow();
+  shelf.remember(id);
+  history.replaceState(null, '', `#story=${id}`);
+  location.reload();
+}
+async function addStory(story, files) {
+  await switchTo(await shelf.add(story, files));
+}
+const sampleStory = async () => {
+  const { story, assets: files } = await fromZip(new Uint8Array(await sampleZip()));
+  return shelf.add(story, files);
+};
+async function renameStory(id, title) {
+  if (id !== storyId) return shelf.rename(id, title);
+  change(() => { S.project.title = title; });
+  await saveNow();
+}
+async function exportById(id) {
+  if (id === storyId) return exportStory();
+  const { story, assets: files } = await store.readAll(shelf.dbName(id));
+  await sendZip(story, files);
+}
+async function openShelf() {
+  await saveNow();
+  return shelf.show({ current: storyId, go: switchTo, newStory, openFile: () => $('#file').click(), openSample, addSample: sampleStory, ask, sure, ago, rename: renameStory, exportStory: exportById });
+}
+
+// Puts one scene back from an earlier version, as one undo step.
+async function bringBack(part) {
+  await keepFiles([...part.files], () => { S.project = part.project; S.library = part.library; S.scenes[part.id] = part.scene; S.cur = part.id; S.sel = 0; S.sub = 0; });
+}
+function openVersions() {
+  return versions.open({ current: () => ({ story: S, assets }), dialog, close: closeDialog, notice, script: scriptOf, replace: replaceStory, bringBack });
+}
+async function addChapter() {
+  const name = await ask({ title: 'New chapter', label: 'What is the chapter called?', placeholder: 'Back in town', ok: 'Add', check: v => v ? '' : 'Give the chapter a name.' });
+  if (!name) return;
   const ids = Object.fromEntries(S.project.chapters.map(c => [c.id, 1]));
   let n = 1;
   while (`ch${String(n).padStart(2, '0')}` in ids) n++;
@@ -975,6 +1457,7 @@ const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=V
 
 // A window that asks something. Resolves to the value of the button pressed, or null for Escape.
 function dialog(html, buttons = [], cls = '') {
+  if (modalDone) return modalDone.then(() => dialog(html, buttons, cls));
   const d = $('#dlg');
   d.className = cls;
   d.innerHTML = `<div class="dbody">${html}</div>${buttons.length ? `<div class="btns">${buttons.map(([v, t, c]) => `<button data-dlg="${esc(v)}" class="${c ?? 'out'}">${t}</button>`).join('')}</div>` : ''}`;
@@ -984,12 +1467,89 @@ function dialog(html, buttons = [], cls = '') {
 }
 function closeDialog() {
   answer = null;
-  if ($('#dlg').open) $('#dlg').close();
+  if (!modalDone && $('#dlg').open) $('#dlg').close();
 }
 function reply(value) {
   const done = answer;
   answer = null;
   done?.(value);
+}
+$('#dlg').addEventListener('cancel', () => reply(null));
+
+// A question of its own, such as ask or sure. It waits for any open window to close, shows its
+// buttons and resolves to what act returns. act returns undefined to keep the window open.
+// Escape gives cancel.
+let modalDone = null;
+async function modal(html, buttons, cls, act, cancel) {
+  const d = $('#dlg');
+  while (d.open) await new Promise(done => d.addEventListener('close', done, { once: true }));
+  const back = document.activeElement;
+  d.className = cls;
+  d.innerHTML = `<div class="dbody" tabindex="-1">${html}</div><div class="btns">${buttons.map(([v, t, c]) => `<button data-m="${v}" class="${c ?? 'out'}">${t}</button>`).join('')}</div>`;
+  d.showModal();
+  let release;
+  modalDone = new Promise(done => { release = done; });
+  return new Promise(done => {
+    let ended = false;
+    const end = value => {
+      if (ended) return;
+      ended = true;
+      d.removeEventListener('click', press);
+      d.removeEventListener('cancel', escape);
+      if (d.open) d.close();
+      modalDone = null;
+      release();
+      back?.focus?.({ preventScroll: true });
+      done(value);
+    };
+    // Only Escape fires cancel. A close that the script asks for comes late, so it must not count.
+    const escape = ev => { ev.preventDefault(); end(cancel); };
+    const press = ev => {
+      const b = ev.target.closest('[data-m]');
+      if (!b) return;
+      if (b.dataset.m === 'cancel') return end(cancel);
+      const value = act(b.dataset.m);
+      if (value !== undefined) end(value);
+    };
+    d.addEventListener('click', press);
+    d.addEventListener('cancel', escape);
+    (d.querySelector('input') ?? d.querySelector('.pri, [data-m=cancel]') ?? d.querySelector('.dbody')).focus();
+  });
+}
+// Asks for a line of text. Resolves to the text, or null if cancelled. check returns a message
+// to show in the window, which then stays open, when the text won’t do.
+function ask({ title, text = '', label, value = '', placeholder = '', ok = 'OK', check = () => '' }) {
+  return modal(`<h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}<label>${esc(label)}<input id="dlg-field" value="${esc(value)}" placeholder="${esc(placeholder)}"></label><p class="bad" id="dlg-bad" role="alert" hidden></p>`,
+    [['ok', ok, 'pri'], ['cancel', 'Cancel']], '', () => {
+      const got = $('#dlg-field').value.trim(), message = check(got);
+      return message ? complain(message) : got;
+    }, null);
+}
+// Asks a yes or no question. Resolves to true for OK, and false for Cancel or Escape.
+function sure({ title, text = '', ok = 'OK', danger = false }) {
+  return modal(`<h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}`,
+    [['ok', ok, danger ? 'danger' : 'pri'], ['cancel', 'Cancel']], '', v => v === 'ok', false);
+}
+// Shows a message in the open window, which stays open.
+function complain(message) {
+  $('#dlg-bad').textContent = message;
+  $('#dlg-bad').hidden = false;
+  $('#dlg-field')?.focus();
+}
+const openHelp = () => modal(HELP, [['ok', 'Done']], 'wide', () => true);
+// Shown once, the first time the sample opens.
+async function welcome() {
+  const next = await modal(`<h2>Welcome</h2><p>This editor makes visual novels: scenes of dialogue, choices, pictures and sounds. A sample story is open so you can see how one is put together. Changes are saved on this device as you go.</p>`,
+    [['look', 'Look around the sample', 'pri'], ['new', 'Start my own story'], ['help', 'How to write a story']], '', v => v);
+  if (next === 'new') return newStory();
+  if (next === 'help') return openHelp();
+}
+function firstTime() {
+  try {
+    if (localStorage.getItem('vn-welcomed')) return false;
+    localStorage.setItem('vn-welcomed', '1');
+    return true;
+  } catch { return false; }
 }
 
 const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }); };
@@ -1036,7 +1596,9 @@ function scriptOf(scene) {
     if (s.type === 'text') return s.boxes.map(b => `${personName(s.character)}: ${b.text}`);
     if (s.type === 'choice') return [`Choice: ${s.prompt}`, ...s.options.map(o => `→ ${o.text}${o.to ? ` (to ${sceneName(o.to)})` : ''}`)];
     return [`[${{ background: () => `Background: ${places()[s.background]?.name ?? s.background}`, show: () => `${personName(s.character)} appears`, hide: () => `${personName(s.character)} leaves`,
-      set: () => `${s.op === 'set' ? 'Set' : 'Add'} ${s.value} ${s.op === 'set' ? 'as' : 'to'} ${s.var}`, if: () => `Jump to ${sceneName(s.to)}`, sound: () => `Sound: ${sounds()[s.sound]?.name ?? s.sound}`, event: () => `Gameplay: ${s.name}` }[s.type]?.() ?? s.type}]`];
+      set: () => `${s.op === 'set' ? 'Set' : 'Add'} ${s.value} ${s.op === 'set' ? 'as' : 'to'} ${s.var}`, if: () => `Jump to ${sceneName(s.to)}`, sound: () => `Sound: ${sounds()[s.sound]?.name ?? s.sound}`, event: () => `Gameplay: ${s.name}`,
+      wait: () => `Pause for ${s.seconds} ${s.seconds === 1 ? 'second' : 'seconds'}`, effect: () => `Effect: ${EFFECTS[s.effect] ?? s.effect}`,
+      ask: () => `Asks “${s.prompt}”, saved as ${s.var}${s.default ? `, or “${s.default}” if left empty` : ''}` }[s.type]?.() ?? s.type}]`];
   };
   return [`# ${scene.title || scene.id}`, ...scene.steps.flatMap(say)];
 }
@@ -1094,6 +1656,7 @@ async function runSync() {
     const out = await sync(new GitHub(syncConf), syncConf.folder, { project: S.project, library: S.library, scenes: S.scenes }, assets, syncBase,
       async q => { const a = await askSync(q); busy(); return a; });
     if (!out) { closeDialog(); return notice('Syncing stopped. Nothing was changed.'); }
+    if (out.report.got.length) await versions.keepOrFail(S, assets);
     for (const [path, data] of out.files) await addAsset(path, data);
     S = { ...out.story, cur: out.story.scenes[S.cur] ? S.cur : out.story.project.start, sel: S.sel, sub: S.sub };
     past = []; future = [];
@@ -1118,29 +1681,43 @@ const fit = () => document.documentElement.style.setProperty('--h', `${visualVie
 visualViewport?.addEventListener('resize', fit);
 if (window.visualViewport) fit();
 document.addEventListener('visibilitychange', () => { if (document.hidden && S) saveNow(); });
+addEventListener('pagehide', () => {
+  if (!S) return;
+  remainder(store.unsaved(S));
+  saveNow();
+});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 
 try {
+  shelf.finishDeletes();
+  storyId = shelf.currentId();
+  shelf.remember(storyId);
+  history.replaceState(null, '', `#story=${storyId}`);
   const stuck = setTimeout(() => notice('The editor is waiting for its storage. Close any other copies of it (other tabs or windows), or close the app fully and open it again.'), 5000);
-  await store.open(() => notice('Close any other copies of the editor (in other tabs or windows) so this one can start.'));
+  await store.open(shelf.dbName(storyId), () => notice('Close any other copies of the editor (in other tabs or windows) so this one can start.'));
   clearTimeout(stuck);
   [syncConf, syncBase, lastSync] = await Promise.all(['conf', 'base', 'last'].map(store.getSync));
   syncConf ??= null; syncBase ??= null; lastSync ??= 0;
   const found = await store.load();
   if (found) {
+    pickUp(found.story, found.id);
     upgrade(found.story);
     store.prune(usedFiles(found.story.library)).catch(() => {});
     for (const path of [...found.assets.keys()]) if (!usedFiles(found.story.library).has(path)) found.assets.delete(path);
     S = { ...found.story, cur: found.view.cur ?? found.story.project.start, sel: found.view.sel ?? 0, sub: found.view.sub ?? 0 };
     unexported = !!found.view.unexported;
     unsynced = found.view.unsynced ?? true;
+    changedAt = found.view.changed ?? 0;
     setAssets(found.assets);
-    draw();
+    draw(); save();
     $('.step.on')?.scrollIntoView({ block: 'nearest' });
   } else {
     const { story, assets: files } = await fromZip(new Uint8Array(await sampleZip()));
     await replaceStory(story, files);
+    if (firstTime()) welcome();
   }
+  versions.watch(() => ({ story: S, assets }));
+  versions.keep(S, assets);
 } catch (e) {
   notice(`The editor could not start (${e.message}). Reload the page to try again.`);
 }

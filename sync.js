@@ -245,7 +245,7 @@ async function syncOnce(gh, folder, story, assets, base, ask) {
   merged.project.chapters = merged.project.chapters ?? [];
 
   // Scenes: whichever side changed; both changed means asking.
-  const scenes = {}, keys = new Set([...Object.keys(mineText), ...Object.keys(remote), ...Object.keys(items)].filter(k => k.startsWith('scene:')));
+  const scenes = {}, kept = [], keys = new Set([...Object.keys(mineText), ...Object.keys(remote), ...Object.keys(items)].filter(k => k.startsWith('scene:')));
   for (const k of keys) {
     const id = k.slice(6), here = downloading ? undefined : story.scenes[id], name = s => s?.title || id;
     const [h, t] = [changedHere(k), await changedThere(k)];
@@ -260,6 +260,7 @@ async function syncOnce(gh, folder, story, assets, base, ask) {
     if (!there || !here) { // removed on one side, changed on the other: keep the changes
       scenes[id] = here ?? there;
       origin[k] = here ? 'mine' : 'theirs';
+      kept.push(id);
       report.notes.push(`“${name(scenes[id])}” was deleted ${here ? 'on GitHub' : 'on this device'} but changed ${here ? 'here' : 'on GitHub'}, so it was kept.`);
       continue;
     }
@@ -275,6 +276,14 @@ async function syncOnce(gh, folder, story, assets, base, ask) {
       chapter.scenes.splice(chapter.scenes.indexOf(id) + 1, 0, copy);
       report.both.push(`“${name(here)}”: GitHub’s version is now the scene after it`);
     } else report.got.push(choice === 'theirs' ? `Scene “${name(there)}”, chosen over this device’s` : '');
+  }
+  // Merging the chapters took out scenes that one side deleted. Kept ones go back where they were.
+  for (const id of kept) {
+    const was = (story.scenes[id] ? story.project : await theirs('project')).chapters.find(c => c.scenes.includes(id));
+    if (!was || sceneIds(merged).includes(id)) continue;
+    let chapter = merged.project.chapters.find(c => c.id === was.id);
+    if (!chapter) merged.project.chapters.push(chapter = { ...was, scenes: [] });
+    chapter.scenes.splice(was.scenes.indexOf(id), 0, id);
   }
   // A scene is in the story when a chapter lists it and its file exists.
   for (const c of merged.project.chapters) c.scenes = c.scenes.filter((id, n, all) => scenes[id] && all.indexOf(id) === n);
