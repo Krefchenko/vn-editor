@@ -311,3 +311,14 @@ test('a zip whose story folder sits inside another folder, as Windows can make i
   assert.deepEqual(got.scenes, (await fromZip(outer)).story.scenes);
   assert.deepEqual([...assets.keys()], ['art/backgrounds/cafe.png']);
 });
+
+test('issues reports a time limit under a second, and a timeout that names no option of its choice', () => {
+  const story = smallStory();
+  story.scenes.b.steps.push({ id: 'ch', type: 'choice', prompt: 'Quick', seconds: 0.5, options: [{ id: 'o', text: 'Go', to: '' }] });
+  story.scenes.b.steps.push({ id: 'ch2', type: 'choice', prompt: 'Quick', seconds: 5, timeout: 'gone', options: [{ id: 'p', text: 'Go', to: '' }] });
+  story.scenes.b.steps.push({ id: 'ch3', type: 'choice', prompt: 'Quick', seconds: 5, timeout: 'p', options: [{ id: 'p', text: 'Go', to: '' }] });
+  const found = issues(story).filter(i => i.id === 'b' && i.message.startsWith('The time limit')).map(i => i.message);
+  assert.ok(found.includes('The time limit in step 2 must be at least 1 second'), found.join('\n'));
+  assert.ok(found.includes('The time limit in step 3 runs out to an option that isn’t in that choice'), found.join('\n'));
+  assert.equal(found.length, 2, found.join('\n'));
+});

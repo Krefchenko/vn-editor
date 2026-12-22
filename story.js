@@ -185,6 +185,8 @@ function sceneIssues(id, scene) {
         if (!o.text.trim()) add(i, `Option ${n + 1} in step ${i + 1} has no text`);
         if (!o.to && i === scene.steps.length - 1 && !scene.next) add(i, `Option ${n + 1} in step ${i + 1} goes nowhere`);
       });
+      if (s.seconds != null && !(s.seconds >= 1)) add(i, `The time limit in step ${i + 1} must be at least 1 second`);
+      if (s.seconds != null && s.timeout && !s.options.some(o => o.id === s.timeout)) add(i, `The time limit in step ${i + 1} runs out to an option that isn’t in that choice`);
     }
     if (s.type === 'event' && !s.name) add(i, `The gameplay in step ${i + 1} has no name`);
     if (s.type === 'if' && !s.to) add(i, `The jump in step ${i + 1} has no scene to go to`);

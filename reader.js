@@ -169,6 +169,11 @@ export function mountReader(root, { story, files, testers }) {
   function pick(option) {
     move({ who: 'You', text: plain(option.text) }, () => runner.choose(option.index));
   }
+  function timeOut() {
+    const option = beat.options.find(o => o.index === runner.timeoutIndex());
+    if (option) pick(option);
+    else move(null, () => runner.timeOut());
+  }
   function answer(text) {
     const said = text.trim() || beat.default;
     move({ who: 'You', text: said }, () => runner.answer(text));
@@ -191,6 +196,7 @@ export function mountReader(root, { story, files, testers }) {
     for (const id of beat.sounds ?? []) playSound(id);
     for (const name of beat.effects ?? []) effect(name);
     if (beat.type === 'wait') waitTimer = setTimeout(advance, beat.seconds * 1000);
+    if (beat.type === 'choice' && beat.seconds) waitTimer = setTimeout(timeOut, beat.seconds * 1000);
     backButton.disabled = !back.length;
     (layer.querySelector('input, .opts button') ?? stage).focus({ preventScroll: true });
   }
@@ -207,7 +213,7 @@ export function mountReader(root, { story, files, testers }) {
     const mood = story.scenes[runner.scene]?.mood;
     if (mood) parts.push(el('i', { className: `mood ${mood}` }));
     if (beat.type === 'text') parts.push(talk(beat));
-    if (beat.type === 'choice') parts.push(options(el('p', {}, ...formatted(beat.prompt)), ...beat.options.map(o => el('button', { textContent: plain(o.text) || '…', onclick: () => pick(o) }))));
+    if (beat.type === 'choice') parts.push(options(el('p', {}, ...formatted(beat.prompt)), ...(beat.seconds ? [timebar(beat.seconds)] : []), ...beat.options.map(o => el('button', { textContent: plain(o.text) || '…', onclick: () => pick(o) }))));
     if (beat.type === 'event') parts.push(options(el('p', { textContent: `A minigame goes here: ${beat.name}` }),
       el('button', { textContent: 'Pretend I won', onclick: () => finish(true) }), el('button', { textContent: 'Pretend I lost', onclick: () => finish(false) })));
     if (beat.type === 'ask') parts.push(askBox(beat));
@@ -216,6 +222,12 @@ export function mountReader(root, { story, files, testers }) {
     layer.replaceChildren(...parts.filter(Boolean));
   }
   const options = (...kids) => el('div', { className: 'opts' }, ...kids);
+  // The bar that runs out while a timed choice waits. Its animation length is the time limit.
+  function timebar(seconds) {
+    const fill = el('b');
+    fill.style.animationDuration = `${seconds}s`;
+    return el('i', { className: 'timebar' }, fill);
+  }
 
   // The name tag sits above the text box, so it is never cut off by the box.
   function talk(b) {

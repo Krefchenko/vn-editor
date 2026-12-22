@@ -68,6 +68,8 @@ export const TEXT_HELP = `<h2>Writing a scene as text</h2>
 <li><b>@set points 3</b> and <b>@add points 1</b> change a variable. <b>@ask name: What’s your name?</b> asks the player.</li>
 <li><b>@jump cafe if points >= 2</b> goes to another scene. <b>@next river</b> sets where the scene ends.</li>
 <li><b>? What now?</b> starts a choice. Then <b>- Stay -> cafe</b> and <b>- Leave</b> (no target carries on below).</li>
+<li><b>- Ask about the bus. -> bus_talk once</b> hides that option after the player has picked it.</li>
+<li><b>? What do you say? (5 seconds, then 2)</b> gives the choice a time limit. When it runs out, option 2 is taken. Leave out <b>then 2</b> to carry on below instead.</li>
 <li>Start a line with a backslash, <b>\\@not a command</b>, to write it as text.</li>
 </ul>
 <p>Lines that can’t be understood are kept as narrator text, and listed under the script.</p>`;

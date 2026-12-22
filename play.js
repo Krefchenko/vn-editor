@@ -72,6 +72,7 @@ export class Play {
     for (const id of beat.sounds ?? []) this.sound(id);
     this.playMusic();
     if (beat.type === 'wait') this.timer = setTimeout(() => this.advance(), beat.seconds * 1000);
+    if (beat.type === 'choice' && beat.seconds) this.timer = setTimeout(() => this.move(this.runner.timeOut()), beat.seconds * 1000);
   }
 
   // Moves on to the next beat. Nothing is redrawn when a key or tap does nothing.

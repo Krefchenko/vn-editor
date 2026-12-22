@@ -52,8 +52,8 @@ export function explore(story, limits = {}) {
 
   // A Runner with the variables a play has, and the names it has set so far.
   const fresh = (vars, told) => Object.assign(new Runner(story, tracked(vars, facts, told)), { told });
-  // A Runner placed at a state. Only its position, variables and names set so far matter for what comes next.
-  const place = node => Object.assign(fresh(structuredClone(node.vars), new Set(node.told)), { scene: node.scene, step: node.step, box: node.box, beat: node.beat });
+  // A Runner placed at a state. Only its position, variables, one-time options and names set so far matter for what comes next.
+  const place = node => Object.assign(fresh(structuredClone(node.vars), new Set(node.told)), { scene: node.scene, step: node.step, box: node.box, beat: node.beat, picked: [...node.picked] });
   const normalEnd = r => !r.steps()[r.step] && !story.scenes[story.scenes[r.scene]?.next];
   // Only lines are checked. A condition on a fact may ask whether it has happened yet, so it is left alone.
   const checkLines = r => {
@@ -69,11 +69,11 @@ export function explore(story, limits = {}) {
     }
   };
   const add = (r, parent, label) => {
-    const key = JSON.stringify([r.scene, r.step, r.box, Object.keys(r.vars).sort().map(k => [k, r.vars[k]]), [...r.told].sort()]);
+    const key = JSON.stringify([r.scene, r.step, r.box, Object.keys(r.vars).sort().map(k => [k, r.vars[k]]), [...r.told].sort(), [...r.picked].sort()]);
     if (known.has(key)) return known.get(key);
     known.set(key, nodes.length);
     nodes.push({
-      scene: r.scene, step: r.step, box: r.box, vars: { ...r.vars }, told: [...r.told], beat: r.beat, parent, label, edges: [],
+      scene: r.scene, step: r.step, box: r.box, vars: { ...r.vars }, told: [...r.told], picked: [...r.picked], beat: r.beat, parent, label, edges: [],
       end: r.beat.type === 'end', words: beatWords(story, r.scene, r.step, r.box, r.beat),
     });
     checkLines(r);
@@ -111,6 +111,7 @@ export function explore(story, limits = {}) {
         offered.set(id, (offered.get(id) ?? 0) + 1);
         go(u, r => r.choose(option.index), plain(option.text) || 'An option with no text');
       }
+      if (beat.seconds) go(u, r => r.timeOut(), 'Time ran out');
     }
     if (beat.type === 'event') {
       const name = beat.name || 'gameplay';

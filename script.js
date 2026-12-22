@@ -21,6 +21,8 @@ import { MOODS, newId } from './story.js';
 //   @set var 3  @add var 1  @set var "text"  @ask var "default": question
 //   @jump scene  @jump scene if var >= 2  @play gameplay -> var  @next scene
 //   ? Question                           then “- option -> scene if var >= 2” lines; no target carries on
+//   - Ask about the bus. -> bus_talk once  “once” after the target: the option is hidden once it has been picked
+//   ? What do you say? (5 seconds, then 2)  a time limit; “then” names the option, by its number, taken when time runs out
 //
 // Names are written when they are unambiguous, otherwise by id. Scenes are written by id.
 // Titles, prompts and option texts are single lines.
@@ -87,10 +89,12 @@ export function toScript(scene, story) {
       return;
     }
     if (s.type === 'choice') {
-      out.push('? ' + s.prompt);
+      const named = s.timeout ? s.options.findIndex(o => o.id === s.timeout) : -1;
+      const limit = s.seconds == null ? '' : `(${s.seconds} ${s.seconds === 1 ? 'second' : 'seconds'}${named >= 0 ? `, then ${named + 1}` : ''})`;
+      out.push('? ' + [s.prompt, limit].filter(Boolean).join(' '));
       for (const o of s.options) {
-        const arrow = o.to || /->|\sif(\s|$)/.test(o.text);
-        out.push('- ' + o.text + (arrow ? ' ->' + (o.to ? ' ' + o.to : '') : '') + (o.if ? ' if ' + rule(o.if) : ''));
+        const arrow = o.to || o.once || /->|\sif(\s|$)|\sonce$/.test(o.text);
+        out.push('- ' + o.text + (arrow ? ' ->' + (o.to ? ' ' + o.to : '') + (o.once ? ' once' : '') : '') + (o.if ? ' if ' + rule(o.if) : ''));
       }
       return;
     }
@@ -120,6 +124,9 @@ const OP = '(==|!=|>=|<=|>|<)';
 // The value in a condition is a quoted text, or runs to the end of the line but never past an arrow, so “if” in an option’s text stays text.
 const VALUE = String.raw`(?:"(?:[^"\\]|\\.)*"|(?:(?! ->)[^\n])+)`;
 
+// “? Question (5 seconds, then 2)”: the time limit, and the option number taken when it runs out.
+const LIMIT = /^(.*?)\s*\((\d+(?:\.\d+)?) seconds?(?:, then (\d+))?\)$/;
+
 // The trailing backslashes of a line: an odd count means the box goes on to the next line.
 function decodeEnd(line) {
   const run = line.match(/\\*$/)[0].length, more = run % 2 === 1;
@@ -134,7 +141,7 @@ function find(list, text) {
 
 // The fields the script writes for each step type. Anything else on a step is kept as it was.
 const FIELDS = {
-  text: ['character', 'pose', 'position', 'background', 'music'], choice: ['prompt'], background: ['background'],
+  text: ['character', 'pose', 'position', 'background', 'music'], choice: ['prompt', 'seconds', 'timeout'], background: ['background'],
   show: ['character', 'pose', 'position'], hide: ['character'], if: ['if', 'to'], sound: ['sound'], set: ['var', 'op', 'value'],
   ask: ['prompt', 'var', 'default'], wait: ['seconds'], effect: ['effect'], event: ['name', 'save_as'],
 };
@@ -167,7 +174,7 @@ function keepIds(steps, old) {
     step.id = was.id;
     carry(step, was, ['id', 'type', 'boxes', 'options', ...(FIELDS[step.type] ?? [])]);
     if (step.boxes) pair(step.boxes, was.boxes ?? [], b => b.text).forEach((k, a) => { if (k >= 0) { step.boxes[a].id = was.boxes[k].id; carry(step.boxes[a], was.boxes[k], ['id', 'text']); } });
-    if (step.options) pair(step.options, was.options ?? [], o => JSON.stringify([o.text, o.to, o.if])).forEach((k, a) => { if (k >= 0) { step.options[a].id = was.options[k].id; carry(step.options[a], was.options[k], ['id', 'text', 'to', 'if']); } });
+    if (step.options) pair(step.options, was.options ?? [], o => JSON.stringify([o.text, o.to, o.if])).forEach((k, a) => { if (k >= 0) { step.options[a].id = was.options[k].id; carry(step.options[a], was.options[k], ['id', 'text', 'to', 'if', 'once']); } });
   });
 }
 
@@ -177,6 +184,7 @@ export function fromScript(text, scene, story, makeId = newId) {
   const stage = {}, lastOf = {};
   let group = null, choice = null, open = null, pendingMusic = null, n = 0;
   const headers = new Set();
+  const thens = [];
   const problem = (message, missing) => problems.push({ line: n + 1, message, ...(missing && { missing }) });
   // What the scene already uses, so an id missing from the library is read back without a problem.
   const used = { characters: new Set(), poses: new Set(), backgrounds: new Set(), music: new Set(), sounds: new Set(), variables: new Set() };
@@ -340,13 +348,18 @@ export function fromScript(text, scene, story, makeId = newId) {
       return;
     }
     if (raw.startsWith('? ')) {
-      choice = { id: makeId('s'), type: 'choice', prompt: raw.slice(2), options: [] };
+      const limit = raw.slice(2).match(LIMIT);
+      choice = { id: makeId('s'), type: 'choice', prompt: limit ? limit[1] : raw.slice(2), options: [] };
+      if (limit) {
+        choice.seconds = Number(limit[2]);
+        if (limit[3]) thens.push({ choice, number: Number(limit[3]), line: n + 1 });
+      }
       steps.push(choice); group = null;
       return;
     }
     if (raw.startsWith('- ') && choice) {
-      const m = raw.match(new RegExp(`^- ([^\\n]*?)(?: ->(?: (?!if(?: |$))(\\w*))?)?(?: if (\\S+ ${OP} ${VALUE}))?$`));
-      choice.options.push({ id: makeId('o'), text: m[1], to: sceneRef(m[2] ?? ''), ...(m[3] && { if: parseRule(m[3]) }) });
+      const m = raw.match(new RegExp(`^- ([^\\n]*?)(?: ->(?: (?!if(?: |$)|once(?: |$))(\\w*))?( once)?)?(?: if (\\S+ ${OP} ${VALUE}))?$`));
+      choice.options.push({ id: makeId('o'), text: m[1], to: sceneRef(m[2] ?? ''), ...(m[3] && { once: true }), ...(m[4] && { if: parseRule(m[4]) }) });
       return;
     }
     if (raw.startsWith('- ')) problem('An option needs a “?” question above it, so this line is narrator text');
@@ -368,5 +381,10 @@ export function fromScript(text, scene, story, makeId = newId) {
   }
   if (pendingMusic !== null) problem('@music needs a text line after it');
   keepIds(steps, scene.steps);
+  // Options get their ids last, so the time limit can name them.
+  for (const { choice, number, line } of thens) {
+    if (choice.options[number - 1]) choice.timeout = choice.options[number - 1].id;
+    else problems.push({ line, message: `The time limit names option ${number}, but this choice has ${choice.options.length}` });
+  }
   return { scene: result, problems, lines: where };
 }

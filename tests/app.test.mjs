@@ -351,6 +351,25 @@ browserTest('options are shown without the formatting marks', async () => {
   } finally { await close(); }
 });
 
+browserTest('a choice can have a time limit that runs out to an option, and an option can be picked only once', async () => {
+  const { page, close } = await open();
+  try {
+    await page.click('button[data-a="addStep"][data-v="choice"]');
+    const card = page.getByRole('article').last();
+    await card.locator('select[data-a="limit"]').selectOption('5');
+    await wait(page, 200);
+    assert.equal(await card.locator('select[data-a="limit"]').inputValue(), '5');
+    await card.locator('select[data-a="timeout"]').selectOption({ index: 1 });
+    assert.notEqual(await card.locator('select[data-a="timeout"]').inputValue(), '');
+    await card.locator('input[data-a="optionOnce"]').first().check();
+    await wait(page, 200);
+    assert.equal(await card.locator('input[data-a="optionOnce"]').first().isChecked(), true);
+    await card.locator('select[data-a="limit"]').selectOption('');
+    await wait(page, 200);
+    assert.equal(await card.locator('select[data-a="timeout"]').count(), 0);
+  } finally { await close(); }
+});
+
 // ---------- syncing with GitHub ----------
 
 // Sends the page’s GitHub requests to the fake, which answers as GitHub would.

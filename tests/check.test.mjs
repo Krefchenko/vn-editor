@@ -163,3 +163,30 @@ test('a missing start scene gives an empty, complete result', () => {
   assert.equal(played.states, 0);
   assert.deepEqual(played.endings, []);
 });
+
+test('a time limit that runs out is a way on, and an option that is never shown is never offered', () => {
+  const played = explore(story({
+    quiz: scene([{ ...choice('Quick?', [['yes', 'Yes', 'loop'], ['quiet', 'Say nothing', '', { var: 'never', op: '==', value: 1 }]]), seconds: 5, timeout: 'quiet' }], 'end'),
+    loop: scene([], 'loop'),
+    end: scene([line('The end.')]),
+  }, 'quiz', { never: 0 }));
+  assert.equal(played.complete, true);
+  assert.deepEqual(played.endings.map(e => e.scene), ['end']);
+  assert.deepEqual(played.endings[0].path, ['Time ran out']);
+  assert.equal(played.options.has('quiet'), false);
+  assert.ok(played.states < 20, `states: ${played.states}`);
+});
+
+test('once options are followed without the explorer growing with every visit', () => {
+  const menu = { id: 'm', type: 'choice', prompt: 'Ask?', options: [
+    { id: 'bus', text: 'Bus', to: 'bus', once: true }, { id: 'cake', text: 'Cake', to: 'cake', once: true }] };
+  const played = explore(story({
+    menu: scene([menu], 'quiz'),
+    bus: scene([line('The bus.')], 'menu'),
+    cake: scene([line('The cake.')], 'menu'),
+    quiz: scene([line('Quiz.')]),
+  }, 'menu'));
+  assert.equal(played.complete, true);
+  assert.deepEqual(played.endings.map(e => e.scene), ['quiz']);
+  assert.ok(played.states < 20, `states: ${played.states}`);
+});

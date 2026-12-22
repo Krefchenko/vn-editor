@@ -51,6 +51,9 @@ button:disabled { opacity: .4; cursor: default; }
 .opts p { margin: 0; color: #fffaf8; font-weight: 700; text-align: center; font-size: clamp(16px, 3cqw, 24px); }
 .opts button { min-height: 48px; background: #fffaf8; color: #2b1830; border-radius: 12px; font-weight: 700; font-size: clamp(16px, 2.9cqw, 22px); padding: .4em 1em; }
 .opts form { display: flex; flex-direction: column; gap: 2cqw; }
+.timebar { display: block; height: 12px; border: 2px solid #fffaf8; border-radius: 8px; overflow: hidden; }
+.timebar b { display: block; height: 100%; background: #fffaf8; transform-origin: left; animation: timebar-drain linear forwards; }
+@keyframes timebar-drain { to { transform: scaleX(0); } }
 .opts input { min-height: 48px; border: 0; border-radius: 12px; padding: 0 14px; background: #fffaf8; color: #2b1830; font-size: clamp(16px, 3cqw, 22px); }
 
 /* ---------- the controls: one slim row on a soft dark gradient ---------- */

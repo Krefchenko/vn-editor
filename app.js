@@ -139,7 +139,7 @@ function stage(look, beat, live) {
     h += `<div class="say">${beat.character ? `<b style="background:${color}">${esc(look.fill(personName(beat.character)))}</b>` : ''}${toHtml(esc(beat.text)) || '…'}</div>`;
   }
   const button = (attrs, text) => live ? `<button ${attrs}>${text}</button>` : `<span>${text}</span>`;
-  if (beat?.type === 'choice') h += `<div class="opts"><p>${toHtml(esc(beat.prompt))}</p>${beat.options.map(o => button(`data-option="${o.index}"`, esc(plain(o.text)) || '…')).join('')}</div>`;
+  if (beat?.type === 'choice') h += `<div class="opts"><p>${toHtml(esc(beat.prompt))}</p>${live && beat.seconds ? `<i class="timebar"><b style="animation-duration:${beat.seconds}s"></b></i>` : ''}${beat.options.map(o => button(`data-option="${o.index}"`, esc(plain(o.text)) || '…')).join('')}</div>`;
   if (beat?.type === 'ask') h += `<div class="opts"><p>${toHtml(esc(beat.prompt))}</p>${live ? `<form data-form="ask"><input aria-label="Your answer" placeholder="${esc(beat.default)}" autocomplete="off"><button>OK</button></form>` : `<span class="field">${esc(beat.default)}</span>`}</div>`;
   if (beat?.type === 'wait' && !live) h += `<div class="opts"><p>Pause, ${beat.seconds} ${beat.seconds === 1 ? 'second' : 'seconds'}</p></div>`;
   if (beat?.type === 'event') h += `<div class="opts"><p>Godot runs “${esc(beat.name)}” here</p>${live ? button('data-result="1"', 'Pretend the player won') + button('data-result="0"', 'Pretend the player lost') : ''}</div>`;
@@ -164,6 +164,9 @@ const textVar = name => isText(S.project.variables, name);
 const valueOf = (name, v) => textVar(name) ? String(v ?? '') : Number(v) || 0;
 // only: true lists text variables, false lists number variables, undefined lists both. The current value is always listed.
 const varOptions = (value, before = [], only) => [...before, ...[...new Set([...Object.keys(S.project.variables).filter(v => only === undefined || textVar(v) === only), value].filter(Boolean))].map(v => [v, v]), ['+new', 'New variable…']];
+// Time limits a choice can be given, in seconds. A limit that is not in the list is still shown.
+const LIMITS = [5, 10, 15, 20, 30, 60];
+const limitOptions = s => [['', 'Off'], ...[...new Set([...LIMITS, ...(s.seconds == null ? [] : [s.seconds])])].sort((a, b) => a - b).map(sec => [String(sec), `${sec} seconds`])];
 const area = (id, a, value, hint, label) => `<textarea id="${id}" data-a="${a}" rows="1" placeholder="${hint}" aria-label="${label}">${esc(value)}</textarea>`;
 const notesBox = s => `<label class="notes"><span>Notes to self <small>Players never see these.</small></span><textarea data-a="notes" rows="1" placeholder="Ideas, reminders, what this scene needs to do" aria-label="Notes to self">${esc(s.notes)}</textarea></label>`;
 
@@ -182,8 +185,10 @@ function card(s, i) {
       + '<div><button class="add" data-a="addBox">Add text box</button></div>';
   }
   if (s.type === 'choice') {
+    const timeUp = s.options.map((o, n) => [o.id, plain(o.text).trim() || `Option ${n + 1}`]);
     h = row('<b>Choice</b>') + area(`tx${i}-0`, 'prompt', s.prompt, 'Question or prompt', 'Choice prompt')
-      + s.options.map((o, n) => `<div class="opt" data-n="${n}"><input id="op${i}-${n}" data-a="optionText" value="${esc(o.text)}" placeholder="What the player picks" aria-label="Option ${n + 1}"><button class="ic" data-a="removeOption" aria-label="Remove option ${n + 1}">${CROSS}</button>${select('optionTo', sceneOptions('Carry on below'), o.to, 'Goes to')}${rule('option', o.if, 'Always shown', 'Only if ')}</div>`).join('')
+      + `<div class="timer"><span>Time limit</span>${select('limit', limitOptions(s), s.seconds == null ? '' : String(s.seconds), 'Time limit')}${s.seconds == null ? '' : `<span>When time runs out</span>${select('timeout', [['', 'Carry on below'], ...timeUp], s.timeout ?? '', 'When time runs out')}`}</div>`
+      + s.options.map((o, n) => `<div class="opt" data-n="${n}"><input id="op${i}-${n}" data-a="optionText" value="${esc(o.text)}" placeholder="What the player picks" aria-label="Option ${n + 1}"><button class="ic" data-a="removeOption" aria-label="Remove option ${n + 1}">${CROSS}</button>${select('optionTo', sceneOptions('Carry on below'), o.to, 'Goes to')}${rule('option', o.if, 'Always shown', 'Only if ')}<label class="once"><input type="checkbox" data-a="optionOnce"${o.once ? ' checked' : ''}> Only once</label></div>`).join('')
       + '<div><button class="add" data-a="addOption">Add an option</button></div>';
   }
   if (s.type === 'background') h = row(`<b>Change background</b><button class="pick" data-a="background">${place(s.background)}<span>${esc(places()[s.background]?.name ?? s.background)}</span></button>`);
@@ -971,6 +976,9 @@ const chosen = {
   effect: (s, v) => { s.effect = v; },
   saveAs: (s, v) => { s.save_as = v; },
   optionTo: (s, v, n) => { s.options[n].to = v; },
+  optionOnce: (s, v, n) => { if (v) s.options[n].once = true; else delete s.options[n].once; },
+  limit: (s, v) => { if (v === '') { delete s.seconds; delete s.timeout; } else s.seconds = Number(v); },
+  timeout: (s, v) => { if (v) s.timeout = v; else delete s.timeout; },
   optionIf: (s, v, n) => setRule(s.options[n], v),
   optionOp: (s, v, n) => { s.options[n].if.op = v; },
   jumpIf: (s, v) => setRule(s, v),
@@ -1001,6 +1009,7 @@ document.addEventListener('input', async ev => {
     if (e.tagName === 'TEXTAREA') grow(e);
     return;
   }
+  if (e.type === 'checkbox') return change(s => chosen[a](s.steps[i], e.checked, n));
   if (e.tagName !== 'SELECT') return;
   let value = e.value;
   if (value === '+new') {

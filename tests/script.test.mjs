@@ -78,6 +78,23 @@ test('random scenes with nasty text round trip, with no problems', () => {
   }
 });
 
+test('a once option and a time limit are written as “-> once” and “(5 seconds, then 2)”, and read back', async () => {
+  const story = (await fromZip(new Uint8Array(fs.readFileSync(new URL('../sample-story.zip', import.meta.url))))).story;
+  const scene = { id: 'x', title: 'X', background: '', music: '', next: '', steps: [
+    { id: 's1', type: 'choice', prompt: 'What do you say?', seconds: 5, timeout: 'o2', options: [
+      { id: 'o1', text: 'Ask about the bus.', to: '', once: true },
+      { id: 'o2', text: 'Say nothing.', to: '' },
+      { id: 'o3', text: 'Ask once', to: '', once: true, if: { var: 'n', op: '>=', value: 2 } }] },
+    { id: 's2', type: 'choice', prompt: '', seconds: 1, options: [{ id: 'o4', text: 'Plain', to: '' }] }] };
+  const text = toScript(scene, story);
+  assert.ok(text.includes('- Ask about the bus. -> once\n'), text);
+  assert.ok(text.includes('? What do you say? (5 seconds, then 2)\n'), text);
+  assert.ok(text.includes('? (1 second)\n'), text);
+  const back = fromScript(text, scene, story);
+  assert.deepEqual(back.problems, []);
+  assert.deepEqual(back.scene.steps, scene.steps);
+});
+
 test('writing again after one pass gives the same script', () => {
   const rand = seeded(11);
   for (let n = 0; n < 300; n++) {

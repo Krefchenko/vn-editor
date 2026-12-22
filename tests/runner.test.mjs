@@ -611,3 +611,82 @@ test('restore brings back the variables and the stage as they were', () => {
   assert.equal(back.background, 'cafe');
   assert.deepEqual(Object.keys(back.cast), ['mia']);
 });
+
+// ---------- once options and timed choices ----------
+const onceStory = () => story({
+  a: scene('a', [{ id: 'c', type: 'choice', prompt: 'Ask?', options: [
+    { id: 'bus', text: 'Bus', to: 'b', once: true }, { id: 'cake', text: 'Cake', to: 'b', once: true }, { id: 'stay', text: 'Stay', to: '' }] }]),
+  b: scene('b', [say('t', '', 'Done.')], { next: 'a' }),
+});
+
+test('a once option is hidden after the player picks it, and the others stay', () => {
+  const r = new Runner(onceStory());
+  let now = r.start('a');
+  assert.deepEqual(now.options.map(o => o.text), ['Bus', 'Cake', 'Stay']);
+  now = r.choose(0);
+  assert.equal(now.text, 'Done.');
+  now = r.advance();
+  assert.deepEqual(now.options.map(o => o.text), ['Cake', 'Stay']);
+  assert.deepEqual(r.picked, ['bus']);
+});
+
+test('only once options are remembered, so an ordinary option can be picked again', () => {
+  const r = new Runner(onceStory());
+  r.start('a');
+  r.choose(2);
+  assert.deepEqual(r.picked, []);
+});
+
+test('a choice whose options have all been picked is skipped', () => {
+  const r = new Runner(story({
+    a: scene('a', [{ id: 'c', type: 'choice', prompt: 'Ask?', options: [{ id: 'bus', text: 'Bus', to: 'b', once: true }] }], { next: '' }),
+    b: scene('b', [say('t', '', 'Done.')], { next: 'a' }),
+  }));
+  r.start('a');
+  assert.equal(r.choose(0).text, 'Done.');
+  assert.equal(r.advance().type, 'end');
+});
+
+test('the picked options are kept in a save, and an old save without them loads with every option', () => {
+  const r = new Runner(onceStory());
+  r.start('a');
+  r.choose(0);
+  r.advance();
+  const saved = JSON.parse(JSON.stringify(r.snapshot()));
+  assert.deepEqual(saved.picked, ['bus']);
+  const loaded = new Runner(onceStory()).restore(saved);
+  assert.deepEqual(loaded.options.map(o => o.text), ['Cake', 'Stay']);
+  const old = new Runner(onceStory()).restore({ scene: 'a', step_id: 'c', step: 0, box: 0, background: '', music: 'none', cast: {}, vars: {} });
+  assert.deepEqual(old.options.map(o => o.text), ['Bus', 'Cake', 'Stay']);
+});
+
+test('a timed choice shows its limit, and when the time runs out the option its timeout names is taken', () => {
+  const r = new Runner(story({
+    a: scene('a', [{ id: 'c', type: 'choice', prompt: 'Quick?', seconds: 5, timeout: 'quiet', options: [
+      { id: 'hurry', text: 'Hurry', to: 'h' }, { id: 'quiet', text: 'Quiet', to: 'q' }] }]),
+    h: scene('h', [say('th', '', 'Hurry.')]),
+    q: scene('q', [say('tq', '', 'Quiet.')]),
+  }));
+  assert.equal(r.start('a').seconds, 5);
+  assert.equal(r.timeOut().text, 'Quiet.');
+});
+
+test('when the timeout names no option, or one that is not shown, the story carries on with the next step', () => {
+  const missing = new Runner(story({
+    a: scene('a', [{ id: 'c', type: 'choice', prompt: 'Quick?', seconds: 3, timeout: 'gone', options: [{ id: 'go', text: 'Go', to: 'x' }] },
+      say('t', '', 'Next.')]),
+    x: scene('x', [say('tx', '', 'Went.')]),
+  }));
+  missing.start('a');
+  assert.equal(missing.timeOut().text, 'Next.');
+
+  const hidden = new Runner(story({
+    a: scene('a', [{ id: 'c', type: 'choice', prompt: 'Again?', seconds: 3, timeout: 'again', options: [
+      { id: 'again', text: 'Again', to: 'a', once: true }, { id: 'stop', text: 'Stop', to: 'x' }] },
+      say('t', '', 'Time is up.')]),
+    x: scene('x', [say('tx', '', 'Stopped.')]),
+  }));
+  hidden.start('a');
+  assert.deepEqual(hidden.choose(0).options.map(o => o.text), ['Stop']);
+  assert.equal(hidden.timeOut().text, 'Time is up.');
+});

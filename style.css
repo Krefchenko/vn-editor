@@ -84,6 +84,13 @@ textarea::placeholder,input::placeholder{color:var(--soft);opacity:1}
 .opts form{display:flex;gap:2cqw;width:100%}
 .opts input{flex:1;min-width:0;min-height:44px;border:0;border-radius:12px;background:#fffaf8;color:#2b1830;font-weight:700;font-size:clamp(14px,2.9cqw,22px);padding:.4em 1em}
 .opts .field{display:block;text-align:left;font-weight:500;color:#6d5570}
+.timebar{display:block;height:12px;border:2px solid #fffaf8;border-radius:8px;overflow:hidden}
+.timebar b{display:block;height:100%;background:#fffaf8;transform-origin:left;animation:timebar-drain linear forwards}
+@keyframes timebar-drain{to{transform:scaleX(0)}}
+.timer{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:8px}
+.timer>span{font-weight:700}.timer>select{flex:1 1 200px;width:auto}
+.once{display:flex;align-items:center;gap:6px;min-height:44px;flex:1 1 100%;white-space:nowrap}
+.once input{width:22px;min-height:22px;margin:0;flex:none}
 #where{display:flex;gap:8px;flex-wrap:wrap;font-size:14px}
 #prev .pri{width:100%;min-height:50px;font-size:17px}
 #prev .pair{display:flex;flex-wrap:wrap;gap:8px}#prev .pair .pri{flex:1 1 150px}#prev .pair .out{flex:1 1 150px;font-weight:700}

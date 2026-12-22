@@ -10,6 +10,7 @@ import { fromZip } from '../story.js';
 import { writeZip } from '../zip.js';
 
 const MAX_INPUTS = 14;
+const TIME_OUT = -1; // An input for a timed choice: the time runs out.
 const beside = ['visual-novel', 'godot-project'].map(name => path.resolve(import.meta.dirname, '../..', name));
 const project = process.env.VN_PROJECT ?? beside.find(folder => fs.existsSync(path.join(folder, 'project.godot')));
 if (!project) throw new Error('The Godot project was not found. Put it beside this folder, or set VN_PROJECT to its folder.');
@@ -36,11 +37,12 @@ function explore(story, inputs = [], out = []) {
     if (beat.type === 'text' || beat.type === 'wait') { beat = r.advance(); continue; }
     if (used === inputs.length) {
       const answers = beat.type === 'choice' ? beat.options.map(o => o.index) : [0, 1];
+      if (beat.type === 'choice' && beat.seconds) answers.push(TIME_OUT);
       if (used < MAX_INPUTS) for (const a of answers) explore(story, [...inputs, a], out);
       return out;
     }
     const input = inputs[used];
-    beat = beat.type === 'event' ? r.finishEvent(input) : beat.type === 'ask' ? r.answer(['', ' Sam '][input]) : r.choose(input);
+    beat = beat.type === 'event' ? r.finishEvent(input) : beat.type === 'ask' ? r.answer(['', ' Sam '][input]) : input === TIME_OUT ? r.timeOut() : r.choose(input);
     used++;
   }
   out.push(...lines);
