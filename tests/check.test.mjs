@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { explore, numbers, playedIssues } from '../check.js';
+import { issues } from '../story.js';
 
 // Small stories written out here, so each test says exactly what the story does.
 const line = (t, character = '') => ({ type: 'text', character, pose: 'neutral', position: 'center', background: '', music: '', boxes: [{ id: 'b' + t.length, text: t }] });
@@ -63,7 +64,7 @@ test('a scene that only links to itself, with no lines, is endless after the 100
 test('a counter that grows on every loop stops at the limit and is not complete', () => {
   const s = story({
     a: scene([{ type: 'set', var: 'n', op: 'add', value: 1 }, choice('More?', [['o1', 'More', 'a'], ['o2', 'Stop', 'b']])]),
-    b: scene([line('Done.')]),
+    b: scene([line('Done after {n} trips.')]),
   }, 'a', { n: 0 });
   const started = performance.now();
   const played = explore(s, { states: 500 });
@@ -189,4 +190,35 @@ test('once options are followed without the explorer growing with every visit', 
   assert.equal(played.complete, true);
   assert.deepEqual(played.endings.map(e => e.scene), ['quiz']);
   assert.ok(played.states < 20, `states: ${played.states}`);
+});
+
+test('a search that stops early reports nothing it could not prove', () => {
+  const s = story({
+    a: scene([line('Hello.'), choice('Where?', [['o1', 'Left', 'b', { var: 'gate', op: '>=', value: 1 }], ['o2', 'Right', 'c']])]),
+    b: scene([line('Left.')]),
+    c: scene([line('Right.')]),
+  }, 'a', { gate: 0 });
+  const played = explore(s, { ms: 0 });
+  assert.equal(played.complete, false);
+  assert.deepEqual(playedIssues(s, played).filter(f => /never offered|no play gets here|can loop/.test(f.message)), []);
+});
+
+test('a scene nothing links to is reported even when the search is not finished', () => {
+  const s = story({ a: scene([line('Hello.')]), island: scene([line('Alone.')]) }, 'a');
+  assert.ok(issues(s, null).some(f => f.id === 'island' && /Nothing leads to this scene/.test(f.message)));
+});
+
+test('a counter nothing reads does not stop the search from finishing', () => {
+  const s = story({
+    a: scene([line('Again?'), choice('Again?', [['again', 'Again', 'a'], ['done', 'Done', 'b']])]),
+    b: scene([line('The end.')]),
+  }, 'a', { count: 0 });
+  // Every trip round the loop adds one to count, which only the writer can see, so the search
+  // must leave it out to finish.
+  s.scenes.a.steps.splice(1, 0, { id: 'add', type: 'set', var: 'count', op: 'add', value: 1 });
+  const played = explore(s);
+  assert.equal(played.complete, true);
+  assert.ok(played.scenes.has('b'));
+  assert.ok(played.endings.some(e => e.scene === 'b'));
+  assert.ok(played.endless.includes('a'));
 });

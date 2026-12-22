@@ -44,9 +44,18 @@ function beatWords(story, scene, step, box, beat) {
 //   reading: fewest and most words read on a way to an ending, or null when there is none
 // Links that loop back are left out of the reading lengths, so the longest play is finite.
 export function explore(story, limits = {}) {
+  const { ms = MAX_MS } = limits;
+  // Most stories are tried in full at once. A story too large for that is searched again, leaving out
+  // the variables nothing reads any more, with the rest of the time. That reaches further, but its
+  // ending ranges then cover only the states tried.
+  const exact = search(story, { ...limits, ms: ms / 3 }, false);
+  return exact.complete ? exact : search(story, { ...limits, ms: ms - ms / 3 }, true);
+}
+
+function search(story, limits, merged) {
   const { states: maxStates = MAX_STATES, ms: maxMs = MAX_MS } = limits;
   if (!story.scenes[story.project.start]) return { scenes: new Map(), options: new Map(), endings: [], endless: [], unseen: [], complete: true, states: 0, reading: null };
-  const began = performance.now(), nodes = [], known = new Map(), stuck = new Set(), offered = new Map(), unseen = [], reported = new Set();
+  const began = performance.now(), nodes = [], known = new Map(), stuck = new Set(), offered = new Map(), unseen = [], reported = new Set(), live = merged ? liveVars(story) : null;
   const facts = factsOf(story);
   let complete = true;
 
@@ -69,11 +78,15 @@ export function explore(story, limits = {}) {
     }
   };
   const add = (r, parent, label) => {
-    const key = JSON.stringify([r.scene, r.step, r.box, Object.keys(r.vars).sort().map(k => [k, r.vars[k]]), [...r.told].sort(), [...r.picked].sort()]);
+    const names = merged ? live.get(r.scene) : Object.keys(r.vars).sort();
+    const kept = (vars, list) => Object.fromEntries(list.filter(k => k in vars).map(k => [k, vars[k]]));
+    // Only names still to be shown can make a difference to “shown before it was set”.
+    const told = merged ? [...r.told].filter(k => names.includes(k)).sort() : [...r.told].sort();
+    const key = JSON.stringify([r.scene, r.step, r.box, names.map(k => [k, r.vars[k]]), told, [...r.picked].sort()]);
     if (known.has(key)) return known.get(key);
     known.set(key, nodes.length);
     nodes.push({
-      scene: r.scene, step: r.step, box: r.box, vars: { ...r.vars }, told: [...r.told], picked: [...r.picked], beat: r.beat, parent, label, edges: [],
+      scene: r.scene, step: r.step, box: r.box, vars: merged ? kept(r.vars, names) : { ...r.vars }, told: [...r.told], picked: [...r.picked], beat: r.beat, parent, label, edges: [],
       end: r.beat.type === 'end', words: beatWords(story, r.scene, r.step, r.box, r.beat),
     });
     checkLines(r);
@@ -170,13 +183,41 @@ export function explore(story, limits = {}) {
     const ending = endings.get(node.scene);
     ending.states++;
     // The lowest and highest value each number variable has at this ending, over every way to it.
-    for (const [name, value] of Object.entries(node.vars)) if (typeof value === 'number') {
+    for (const [name, value] of Object.entries(node.vars)) if (typeof value === 'number' && !merged) {
       const range = ending.ranges[name];
       ending.ranges[name] = range ? [Math.min(range[0], value), Math.max(range[1], value)] : [value, value];
     }
   });
   const reading = endings.size && low[0] !== undefined ? { shortest: low[0], longest: high[0] } : null;
   return { scenes, options: offered, endings: [...endings.values()], endless: [...new Set([...loops, ...stuck])], unseen, complete, states: nodes.length, reading };
+}
+
+// Which variables a scene reads: in a condition, an option rule, or a {braces} name in any text of
+// the step. A value nothing later reads can't change what happens, so states may differ in it.
+const readsOf = scene => {
+  const names = new Set();
+  for (const s of scene.steps) {
+    for (const r of [s.if, ...(s.options ?? []).map(o => o.if)]) if (r) names.add(r.var);
+    for (const [, name] of JSON.stringify(s).matchAll(/\{([^{}"]+)\}/g)) names.add(name);
+  }
+  return names;
+};
+// For each scene, the variables read in it or in any scene a play can go on to from it.
+function liveVars(story) {
+  const reads = new Map(Object.keys(story.scenes).map(id => [id, readsOf(story.scenes[id])])), live = new Map();
+  for (const id of Object.keys(story.scenes)) {
+    const seen = new Set([id]), todo = [id], names = new Set();
+    while (todo.length) {
+      const u = todo.pop();
+      for (const name of reads.get(u)) names.add(name);
+      for (const to of links(story.scenes[u])) if (story.scenes[to] && !seen.has(to)) {
+        seen.add(to);
+        todo.push(to);
+      }
+    }
+    live.set(id, [...names].sort());
+  }
+  return live;
 }
 
 // What the played part of the story shows, in the same shape as issues() in story.js:

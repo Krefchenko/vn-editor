@@ -405,14 +405,14 @@ function drawCheck() {
   const heading = total ? `${total} ${total === 1 ? 'thing' : 'things'} to fix` : !how ? 'Checking the story' : how.complete ? 'Everything connects' : 'Nothing wrong found yet';
   const sub = total ? 'Tap one to go straight to it.' : !how ? 'Checking how the story plays…' : how.complete ? 'Every scene can be reached, no text is missing, and every picture and sound is there.' : 'Nothing wrong was found in the routes that were checked.';
   const most = Math.max(1, ...n.perCharacter.map(c => c[1]));
-  const minutes = !how ? '…' : n.minutes ? (n.minutes[0] === n.minutes[1] ? `${n.minutes[0]}` : `${n.minutes[0]}–${n.minutes[1]}`) : 'Unknown';
+  const minutes = !how ? '…' : !how.complete ? 'Unknown' : n.minutes ? (n.minutes[0] === n.minutes[1] ? `${n.minutes[0]}` : `${n.minutes[0]}–${n.minutes[1]}`) : 'Unknown';
   $('#wide').innerHTML = `<h2>${heading}</h2><p>${sub}</p>`
     + '<h3>What to fix</h3>' + (fix.length ? fix.map(jump).join('') : '<p>Nothing to fix.</p>')
     + '<h3>When played</h3>' + (!how ? '<p>Checking the routes…</p>' : (problems.length ? problems.map(jump).join('') : `<p>${how.complete ? 'Every scene and option can be reached.' : 'Nothing found in the routes that were checked.'}</p>`))
-    + (how && !how.complete ? '<p>The check stopped early, so some routes weren’t tried.</p>' : '')
+    + (how && !how.complete ? `<p>This story is too large to try every path. ${how.scenes.size} of ${n.scenes} scenes were tried, so anything the check doesn’t list may still be wrong.</p>` : '')
     + '<h3>Endings</h3>' + (!how ? '<p>Checking the routes…</p>' : how.endings.length
       ? how.endings.map(e => `<button class="issue" data-a="open" data-id="${esc(e.scene)}">${place(S.scenes[e.scene].background)}<span><b>${esc(sceneName(e.scene))}</b>${esc(shortPath(e.path) || 'Starts here')}${levels(e.ranges) ? `<br><small>${levels(e.ranges)}</small>` : ''}</span></button>`).join('')
-      : '<p>No play reaches an ending.</p>')
+      : `<p>${how?.complete === false ? 'No ending has been found yet, because not every path was tried.' : 'No play reaches an ending.'}</p>`)
     + '<h3>Your story in numbers</h3>'
     + `<div class="stats"><div><b>${n.words.toLocaleString('en-GB')}</b><small>words</small></div><div><b>${n.scenes}</b><small>${n.scenes === 1 ? 'scene' : 'scenes'}</small></div><div><b>${n.choices}</b><small>${n.choices === 1 ? 'choice' : 'choices'}</small></div><div><b>${how ? n.endings + plus : '…'}</b><small>${how && n.endings === 1 ? 'ending' : 'endings'}</small></div><div><b>${minutes}</b><small>${minutes === '1' || minutes === 1 ? 'minute' : 'minutes'} to read</small></div></div>`
     + '<h3>Lines per character</h3>' + (n.perCharacter.length
