@@ -96,10 +96,10 @@ function saveNow() {
 function remainder(rest) {
   try { rest ? localStorage.setItem('vn-unsaved', JSON.stringify(rest)) : localStorage.removeItem('vn-unsaved'); } catch { /* no room: the save itself usually still finishes */ }
 }
-function pickUp(story) {
+function pickUp(story, owner) {
   try {
     const rest = JSON.parse(localStorage.getItem('vn-unsaved'));
-    if (!rest) return;
+    if (!rest || rest.owner !== owner) return;
     for (const part of ['project', 'library']) if (rest[part]) story[part] = rest[part];
     Object.assign(story.scenes, rest.scenes);
     for (const id of rest.gone) delete story.scenes[id];
@@ -890,7 +890,8 @@ const A = {
   stepMenu(e, s, i) {
     const steps = scene().steps, above = steps[i - 1];
     pop(e, [
-      ...(s.type === 'text' && above?.type === 'text' && above.character === s.character ? [['join', 'Join to the group above']] : []),
+      // A group with its own background or music keeps them, so it can’t be joined onto the group above.
+      ...(s.type === 'text' && above?.type === 'text' && above.character === s.character && !s.background && !s.music ? [['join', 'Join to the group above']] : []),
       ['copy', 'Duplicate'], ...(i ? [['up', 'Move up']] : []), ...(i < steps.length - 1 ? [['down', 'Move down']] : []), ['delete', 'Delete'],
     ], '', what => change(x => {
       const a = x.steps, to = i + (what === 'up' ? -1 : 1);
@@ -1269,7 +1270,7 @@ async function openZip(read, question) {
 async function replaceStory(story, files) {
   await saving;
   clearTimeout(saveTimer);
-  await versions.keep(S, assets);
+  try { await versions.keepOrFail(S, assets); } catch (e) { await saveNow(); return notice(e.message); }
   const next = { ...story, cur: story.project.start, sel: 0, sub: 0 };
   await store.replaceAll(story, files, { cur: next.cur, sel: 0, sub: 0, unexported: false, unsynced: true });
   // Another story: the next sync asks which story to keep.
@@ -1546,7 +1547,7 @@ async function runSync() {
     const out = await sync(new GitHub(syncConf), syncConf.folder, { project: S.project, library: S.library, scenes: S.scenes }, assets, syncBase,
       async q => { const a = await askSync(q); busy(); return a; });
     if (!out) { closeDialog(); return notice('Syncing stopped. Nothing was changed.'); }
-    if (out.report.got.length) await versions.keep(S, assets);
+    if (out.report.got.length) await versions.keepOrFail(S, assets);
     for (const [path, data] of out.files) await addAsset(path, data);
     S = { ...out.story, cur: out.story.scenes[S.cur] ? S.cur : out.story.project.start, sel: S.sel, sub: S.sub };
     past = []; future = [];
@@ -1586,7 +1587,7 @@ try {
   syncConf ??= null; syncBase ??= null; lastSync ??= 0;
   const found = await store.load();
   if (found) {
-    pickUp(found.story);
+    pickUp(found.story, found.id);
     upgrade(found.story);
     store.prune(usedFiles(found.story.library)).catch(() => {});
     for (const path of [...found.assets.keys()]) if (!usedFiles(found.story.library).has(path)) found.assets.delete(path);

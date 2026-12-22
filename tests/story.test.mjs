@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FORMAT, fromZip, issues, links, reachable, slug, toZip, upgrade, usage, usedFiles } from '../story.js';
-import { writeZip } from '../zip.js';
+import { readZip, writeZip } from '../zip.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sampleBytes = new Uint8Array(fs.readFileSync(path.join(root, 'sample-story.zip')));
@@ -300,4 +300,14 @@ test('a small story keeps its chapters and start scene through toZip and fromZip
   const { story: got } = await fromZip(toZip(story, new Map()));
   assert.deepEqual(got.project.chapters, story.project.chapters);
   assert.equal(got.project.start, 'a');
+});
+
+test('a zip whose story folder sits inside another folder, as Windows can make it, opens the same story', async () => {
+  const story = smallStory();
+  const outer = zipOf(story, [['story/art/backgrounds/cafe.png', new Uint8Array([137, 80, 78, 71])]]);
+  const files = await readZip(outer);
+  const wrapped = writeZip([...files].map(([p, data]) => [`My Story/${p}`, data]));
+  const { story: got, assets } = await fromZip(wrapped);
+  assert.deepEqual(got.scenes, (await fromZip(outer)).story.scenes);
+  assert.deepEqual([...assets.keys()], ['art/backgrounds/cafe.png']);
 });

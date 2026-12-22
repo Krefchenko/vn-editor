@@ -1,7 +1,10 @@
 // Keeps the story on this device, in the browser's IndexedDB. Each scene is saved
 // separately, so saving stays quick however long the story gets.
 
-let db, saved = { project: null, library: null, scenes: {} };
+let db, saved = { project: null, library: null, scenes: {} }, storyId = null;
+const randomId = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
+// Only the parts that differ are compared: the story is compared by content, since each change makes new objects.
+const changed = (now, was) => now !== was && JSON.stringify(now) !== JSON.stringify(was);
 
 const done = tx => new Promise((ok, fail) => {
   tx.oncomplete = () => ok();
@@ -31,36 +34,50 @@ export async function open(blocked) {
   navigator.storage?.persist?.(); // asks the browser not to clear this when space is short
 }
 
+// Each story has an id. A copy of the editor that loaded another story no longer has this one, and must not save.
 export async function load() {
   const tx = db.transaction(['story', 'scenes', 'assets']);
-  const [project, library, view, list, paths, data] = await Promise.all([
-    all(tx.objectStore('story').get('project')), all(tx.objectStore('story').get('library')), all(tx.objectStore('story').get('view')),
+  const [project, library, view, id, list, paths, data] = await Promise.all([
+    all(tx.objectStore('story').get('project')), all(tx.objectStore('story').get('library')), all(tx.objectStore('story').get('view')), all(tx.objectStore('story').get('id')),
     all(tx.objectStore('scenes').getAll()), all(tx.objectStore('assets').getAllKeys()), all(tx.objectStore('assets').getAll()),
   ]);
   if (!project) return null;
+  storyId = id ?? randomId(); // a story made before ids existed gets one now
+  if (!id) {
+    const write = db.transaction('story', 'readwrite');
+    write.objectStore('story').put(storyId, 'id');
+    await done(write);
+  }
   const scenes = Object.fromEntries(list.map(s => [s.id, s]));
   saved = { project, library, scenes: { ...scenes } };
-  return { story: { project, library, scenes }, assets: new Map(paths.map((p, i) => [p, data[i]])), view: view ?? {} };
+  return { story: { project, library, scenes }, assets: new Map(paths.map((p, i) => [p, data[i]])), view: view ?? {}, id: storyId };
 }
 
 // What has changed since the last save, or null if nothing has.
 export function unsaved(story) {
   const rest = { scenes: {}, gone: Object.keys(saved.scenes).filter(id => !story.scenes[id]) };
-  for (const part of ['project', 'library']) if (story[part] !== saved[part]) rest[part] = story[part];
+  for (const part of ['project', 'library']) if (changed(story[part], saved[part])) rest[part] = story[part];
   for (const id in story.scenes) if (story.scenes[id] !== saved.scenes[id]) rest.scenes[id] = story.scenes[id];
-  return rest.project || rest.library || rest.gone.length || Object.keys(rest.scenes).length ? rest : null;
+  return rest.project || rest.library || rest.gone.length || Object.keys(rest.scenes).length ? { ...rest, owner: storyId } : null;
 }
 
 // Writes only what changed since the last save.
 export async function save(story, view) {
   const tx = db.transaction(['story', 'scenes'], 'readwrite'), base = tx.objectStore('story'), scenes = tx.objectStore('scenes');
-  const next = { project: story.project, library: story.library, scenes: { ...story.scenes } };
-  if (story.project !== saved.project) base.put(story.project, 'project');
-  if (story.library !== saved.library) base.put(story.library, 'library');
-  base.put(view, 'view');
-  for (const id in story.scenes) if (story.scenes[id] !== saved.scenes[id]) scenes.put(story.scenes[id], id);
-  for (const id in saved.scenes) if (!story.scenes[id]) scenes.delete(id);
-  await done(tx);
+  const next = { project: story.project, library: story.library, scenes: { ...story.scenes } }, check = base.get('id');
+  let moved = false;
+  // The id is checked inside the same transaction, so another copy cannot replace the story between check and write.
+  check.onsuccess = () => {
+    if (check.result !== storyId) { moved = true; return tx.abort(); }
+    if (changed(story.project, saved.project)) base.put(story.project, 'project');
+    if (changed(story.library, saved.library)) base.put(story.library, 'library');
+    base.put(view, 'view');
+    for (const id in story.scenes) if (story.scenes[id] !== saved.scenes[id]) scenes.put(story.scenes[id], id);
+    for (const id in saved.scenes) if (!story.scenes[id]) scenes.delete(id);
+  };
+  try { await done(tx); } catch (e) {
+    throw moved ? new Error('this story was opened or replaced in another copy of the editor. Reload this page to see it') : e;
+  }
   saved = next;
 }
 
@@ -106,13 +123,15 @@ export async function commitVersion({ record, pieces, remove, gone }) {
 }
 
 export async function replaceAll(story, assets, view) {
-  const tx = db.transaction(['story', 'scenes', 'assets'], 'readwrite');
+  const tx = db.transaction(['story', 'scenes', 'assets'], 'readwrite'), owner = randomId();
   for (const name of ['scenes', 'assets']) tx.objectStore(name).clear();
   tx.objectStore('story').put(story.project, 'project');
   tx.objectStore('story').put(story.library, 'library');
   tx.objectStore('story').put(view, 'view');
+  tx.objectStore('story').put(owner, 'id');
   for (const id in story.scenes) tx.objectStore('scenes').put(story.scenes[id], id);
   for (const [path, data] of assets) tx.objectStore('assets').put(data, path);
   await done(tx);
+  storyId = owner;
   saved = { project: story.project, library: story.library, scenes: { ...story.scenes } };
 }

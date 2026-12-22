@@ -56,8 +56,16 @@ export function toZip(story, assets) {
   return writeZip(files);
 }
 
+// A zip made from a folder that holds the story folder (as Windows makes it) has one more folder outside.
+function unwrapped(files) {
+  const at = [...files.keys()].find(p => p.endsWith('story/project.json'));
+  if (!at || at === 'story/project.json') return files;
+  const outer = at.slice(0, at.length - 'story/project.json'.length);
+  return new Map([...files].filter(([p]) => p.startsWith(outer)).map(([p, data]) => [p.slice(outer.length), data]));
+}
+
 export async function fromZip(bytes) {
-  const files = await readZip(bytes), assets = new Map(), scenes = {};
+  const files = unwrapped(await readZip(bytes)), assets = new Map(), scenes = {};
   const read = path => {
     const data = files.get('story/' + path);
     if (!data) throw new Error(`This zip is missing story/${path}, so it was not imported.`);

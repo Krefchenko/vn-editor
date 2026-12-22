@@ -160,3 +160,14 @@ test('a library name with a comma is written as its id, and blank lines separate
   assert.equal(text, 'Mia (shy, left): Hi\n\nLater.\n');
   assert.deepEqual(fromScript(text, scene, st).problems, []);
 });
+
+// An option’s text can say “if” and a comparison without being a condition, and can hold any character.
+test('option text that reads like a condition, or has a line separator, is kept as written', () => {
+  const library = { characters: {}, backgrounds: {}, music: {}, sounds: {} }, story = { library, scenes: { other: { id: 'other', steps: [] } }, project: { variables: { trust: 0 } } };
+  const scene = { id: 'a', title: '', background: '', music: 'none', next: '', steps: [{ id: 'c', type: 'choice', prompt: 'Pick', options: [
+    { id: 'o1', text: 'Ask if trust >= 2', to: '' }, { id: 'o2', text: 'Ask if trust >= 2', to: 'other' }, { id: 'o3', text: 'Go\u2028on', to: '' }, { id: 'o4', text: 'Go if trust >= 2', to: 'other', if: { var: 'trust', op: '>=', value: 2 } }] }] };
+  const read = fromScript(toScript(scene, story), { ...scene, steps: [] }, story);
+  assert.deepEqual(read.problems, []);
+  assert.deepEqual(read.scene.steps[0].options.map(o => [o.text, o.to, o.if]), [
+    ['Ask if trust >= 2', '', undefined], ['Ask if trust >= 2', 'other', undefined], ['Go\u2028on', '', undefined], ['Go if trust >= 2', 'other', { var: 'trust', op: '>=', value: 2 }]]);
+});

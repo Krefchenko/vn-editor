@@ -9,6 +9,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fromZip, links, usedFiles } from '../story.js';
+import { writeZip } from '../zip.js';
 import { fakeGitHub } from './fake-github.mjs';
 import { jsonText } from '../sync.js';
 
@@ -408,5 +409,29 @@ browserTest('pressing Escape on the first-sync question ends the sync, so the ne
     await wait(page, 800);
     await page.click('#views button[data-v="edit"]');
     assert.equal(await page.locator('#actions .pri').innerText(), 'Sync');
+  } finally { await close(); }
+});
+
+browserTest('a group with its own background is not offered “Join to the group above”, so the background is not lost', async () => {
+  const json = o => new TextEncoder().encode(JSON.stringify(o));
+  const text = (id, background) => ({ id, type: 'text', character: 'mia', pose: 'shy', position: 'left', background, music: '', boxes: [{ id: id + 'b', text: 'Line ' + id }] });
+  const story = {
+    project: { format: 3, title: 'Join test', start: 'a', variables: {}, chapters: [{ id: 'c1', name: 'One', scenes: ['a'] }] },
+    library: { characters: { mia: { name: 'Mia', color: '#c2415f', poses: { shy: { name: 'Shy', image: 'art/characters/mia/shy.svg' } } } }, backgrounds: { cafe: { name: 'Café', image: 'art/backgrounds/cafe.svg' } }, music: {}, sounds: {} },
+    scenes: { a: { id: 'a', title: 'A', background: '', music: 'none', next: '', steps: [text('t1', ''), text('t2', 'cafe'), text('t3', '')] } },
+  };
+  const zip = writeZip([['story/project.json', json(story.project)], ['story/library.json', json(story.library)], ['story/chapters/c1/a.json', json(story.scenes.a)]]);
+  const { page, close } = await open();
+  try {
+    await page.setInputFiles('#file', { name: 'join.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
+    await page.click('#dlg button[data-m="ok"]');
+    await page.waitForSelector('.step[data-i="2"]');
+    await page.click('.step[data-i="1"] button[data-a="stepMenu"]');
+    await page.waitForSelector('#pop button');
+    assert.equal(await page.locator('#pop button', { hasText: 'Join to the group above' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await page.click('.step[data-i="2"] button[data-a="stepMenu"]');
+    await page.waitForSelector('#pop button');
+    assert.equal(await page.locator('#pop button', { hasText: 'Join to the group above' }).count(), 1);
   } finally { await close(); }
 });

@@ -184,10 +184,10 @@ test('a problem’s line is brought into view, not the end of the script', async
     const box = await page.evaluate(() => {
       const ta = document.querySelector('#script'), at = ta.value.slice(0, ta.selectionStart).split('\n').length;
       const top = ta.getBoundingClientRect().top + (at - 1) * parseFloat(getComputedStyle(ta).lineHeight);
-      return { at, top, list: document.querySelector('#list').getBoundingClientRect().bottom };
+      return { at: ta.value.split('\n')[at - 1], top, list: document.querySelector('#list').getBoundingClientRect().bottom };
     });
-    assert.equal(box.at, 151);
-    assert.ok(box.top > 0 && box.top < box.list, `line 151 at ${box.top}, list ends at ${box.list}`);
+    assert.equal(box.at, 'Ghost: bad speaker');
+    assert.ok(box.top > 0 && box.top < box.list, `the line at ${box.top}, list ends at ${box.list}`);
     assert.deepEqual(errors, []);
   } finally { await close(); }
 });

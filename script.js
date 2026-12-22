@@ -115,6 +115,8 @@ const writable = t => t === t.trim() && !/[():,\n\\\[\]"]/.test(t) && !/^[@?#-]/
 const EFFECTS = ['shake', 'flash', 'fade', ''];
 const SPEAKER = /^([^:(]*?)(?: \(([^()]*)\))?: ?(.*)$/;
 const OP = '(==|!=|>=|<=|>|<)';
+// The value in a condition is a quoted text, or runs to the end of the line but never past an arrow, so “if” in an option’s text stays text.
+const VALUE = String.raw`(?:"(?:[^"\\]|\\.)*"|(?:(?! ->)[^\n])+)`;
 
 // The trailing backslashes of a line: an odd count means the box goes on to the next line.
 function decodeEnd(line) {
@@ -338,7 +340,7 @@ export function fromScript(text, scene, story, makeId = newId) {
       return;
     }
     if (raw.startsWith('- ') && choice) {
-      const m = raw.match(new RegExp(`^- (.*?)(?: ->(?: (?!if(?: |$))(\\w*))?)?(?: if (\\S+ ${OP} .+))?$`));
+      const m = raw.match(new RegExp(`^- ([^\\n]*?)(?: ->(?: (?!if(?: |$))(\\w*))?)?(?: if (\\S+ ${OP} ${VALUE}))?$`));
       choice.options.push({ id: makeId('o'), text: m[1], to: sceneRef(m[2] ?? ''), ...(m[3] && { if: parseRule(m[3]) }) });
       return;
     }

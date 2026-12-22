@@ -143,10 +143,16 @@ async function write(story, assets, name) {
 // Keeps the story as it is now, if it has changed since the last version (or always, when named).
 // Never throws: a failure here must not stop the story being saved or opened.
 export function keep(story, assets, name = '') {
+  return keepOrFail(story, assets, name).catch(() => null);
+}
+// As keep, but a failure is thrown. Going back, bringing back a scene or replacing the story must not
+// go ahead unless the story as it is now has been kept.
+export function keepOrFail(story, assets, name = '') {
   if (!story) return Promise.resolve(null);
   const snapshot = { project: story.project, library: story.library, scenes: { ...story.scenes } }, pictures = new Map(assets);
-  queue = queue.then(() => write(snapshot, pictures, name.trim())).catch(() => null);
-  return queue;
+  const job = queue.then(() => write(snapshot, pictures, name.trim()));
+  queue = job.catch(() => null);
+  return job.catch(e => { throw new Error(`The story couldn’t be kept as a version first, so it was not replaced (${e.message}).`); });
 }
 
 // Called after each save. Makes a version when the story has changed, at most once every
@@ -185,7 +191,7 @@ export async function sceneFrom(record, id, current) {
     to.scenes.push(id);
   }
   for (const [kind, what] of refs(scene)) {
-    if (kind === 'variable' && !(what in project.variables) && what in story.project.variables) project.variables[what] = story.project.variables[what];
+    if ((kind === 'variable' || kind === 'name') && !(what in project.variables) && what in story.project.variables) project.variables[what] = story.project.variables[what];
     const lib = LIBRARY[kind], entry = story.library[lib]?.[what];
     if (!lib || !entry || library[lib]?.[what]) continue;
     library[lib] = { ...library[lib], [what]: entry };
@@ -276,7 +282,7 @@ export async function open(host) {
         screen = ['list'];
       } else {
         const record = recordOf(id), cur = host.current();
-        await keep(cur.story, cur.assets);
+        await keepOrFail(cur.story, cur.assets);
         if (what === 'go') {
           const { story, assets } = await read(record);
           await host.replace(story, assets);
