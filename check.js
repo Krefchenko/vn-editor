@@ -1,9 +1,10 @@
 // Plays a story the way Godot would, and reports what only playing it can show: scenes the
-// conditions never let through, options never offered, loops and the length of a play.
-// Draws nothing. issues() in story.js finds mistakes in the story itself.
+// conditions never let through, options never offered, loops, the length of a play, and lines
+// that show a fact before the story has set it. Draws nothing. issues() in story.js finds
+// mistakes in the story itself.
 
 import { Runner } from './runner.js';
-import { links, sceneIds } from './story.js';
+import { isText, links, sceneIds } from './story.js';
 import { plain } from './text.js';
 
 const MAX_STATES = 20000, MAX_MS = 400, WORDS_A_MINUTE = 180;
@@ -11,6 +12,14 @@ const MAX_STATES = 20000, MAX_MS = 400, WORDS_A_MINUTE = 180;
 // {name} counts as one word, and formatting marks are not counted.
 const words = text => plain(text ?? '').replace(/\{\w+\}/g, 'x').split(/\s+/).filter(Boolean).length;
 const titleOf = (story, id) => story.scenes[id]?.title || 'Untitled scene';
+
+// The facts of a story are the texts it learns on the way, such as a name it asks for. Numbers
+// have a sensible value from the start (“You have 0 coins”), so they are left alone.
+const factsOf = story => new Set(sceneIds(story).flatMap(id => story.scenes[id].steps.filter(s => s.type === 'set' || s.type === 'ask').map(s => s.var))
+  .filter(name => isText(story.project.variables, name)));
+
+// Records the names a play sets. A set to the value a variable already has still counts.
+const tracked = (vars, facts, told) => new Proxy(vars, { set: (target, name, value) => (facts.has(name) && told.add(name), Reflect.set(target, name, value)) });
 
 // The words on the screen for a beat, from the story itself.
 function beatWords(story, scene, step, box, beat) {
@@ -29,31 +38,45 @@ function beatWords(story, scene, step, box, beat) {
 //   endings: one per scene where a play can end: { scene, states, path }. states counts the
 //     ending states in that scene; path is the shortest list of choices, in words, to it
 //   endless: scene ids where a play loops for ever, or runs 1000 steps without a line
+//   unseen: { id, step, box, message } for each line that shows a fact before any play of it has set it
 //   complete: false when a limit was reached, so some states were not checked
 //   states: how many states were kept
 //   reading: fewest and most words read on a way to an ending, or null when there is none
 // Links that loop back are left out of the reading lengths, so the longest play is finite.
 export function explore(story, limits = {}) {
   const { states: maxStates = MAX_STATES, ms: maxMs = MAX_MS } = limits;
-  if (!story.scenes[story.project.start]) return { scenes: new Map(), options: new Map(), endings: [], endless: [], complete: true, states: 0, reading: null };
-  const began = performance.now(), nodes = [], known = new Map(), stuck = new Set(), offered = new Map();
+  if (!story.scenes[story.project.start]) return { scenes: new Map(), options: new Map(), endings: [], endless: [], unseen: [], complete: true, states: 0, reading: null };
+  const began = performance.now(), nodes = [], known = new Map(), stuck = new Set(), offered = new Map(), unseen = [], reported = new Set();
+  const facts = factsOf(story);
   let complete = true;
 
-  // A Runner placed at a state. Only its position and variables matter for what comes next.
-  const place = node => {
-    const r = new Runner(story, structuredClone(node.vars));
-    Object.assign(r, { scene: node.scene, step: node.step, box: node.box, beat: node.beat });
-    return r;
-  };
+  // A Runner with the variables a play has, and the names it has set so far.
+  const fresh = (vars, told) => Object.assign(new Runner(story, tracked(vars, facts, told)), { told });
+  // A Runner placed at a state. Only its position, variables and names set so far matter for what comes next.
+  const place = node => Object.assign(fresh(structuredClone(node.vars), new Set(node.told)), { scene: node.scene, step: node.step, box: node.box, beat: node.beat });
   const normalEnd = r => !r.steps()[r.step] && !story.scenes[story.scenes[r.scene]?.next];
+  // Only lines are checked. A condition on a fact may ask whether it has happened yet, so it is left alone.
+  const checkLines = r => {
+    const now = story.scenes[r.scene]?.steps[r.step], beat = r.beat;
+    const lines = beat.type === 'text' ? [[r.box, now.boxes[r.box].text]]
+      : beat.type === 'choice' ? [[0, now.prompt], ...beat.options.map(o => [0, now.options[o.index].text])]
+      : beat.type === 'ask' ? [[0, now.prompt]] : [];
+    for (const [box, text] of lines) for (const [, name] of (text ?? '').matchAll(/\{([^{}]+)\}/g)) {
+      const key = [r.scene, r.step, box, name].join('|');
+      if (!facts.has(name) || r.told.has(name) || reported.has(key)) continue;
+      reported.add(key);
+      unseen.push({ id: r.scene, step: r.step, box, message: `Shows “${name}” before the story sets it, on some plays` });
+    }
+  };
   const add = (r, parent, label) => {
-    const key = JSON.stringify([r.scene, r.step, r.box, Object.keys(r.vars).sort().map(k => [k, r.vars[k]])]);
+    const key = JSON.stringify([r.scene, r.step, r.box, Object.keys(r.vars).sort().map(k => [k, r.vars[k]]), [...r.told].sort()]);
     if (known.has(key)) return known.get(key);
     known.set(key, nodes.length);
     nodes.push({
-      scene: r.scene, step: r.step, box: r.box, vars: r.vars, beat: r.beat, parent, label, edges: [],
+      scene: r.scene, step: r.step, box: r.box, vars: { ...r.vars }, told: [...r.told], beat: r.beat, parent, label, edges: [],
       end: r.beat.type === 'end', words: beatWords(story, r.scene, r.step, r.box, r.beat),
     });
+    checkLines(r);
     return nodes.length - 1;
   };
   // Keeps the state a Runner has reached. A run that ends only because it used up its silent
@@ -71,7 +94,7 @@ export function explore(story, limits = {}) {
     if (v >= 0) nodes[u].edges.push(v);
   };
 
-  const begin = new Runner(story);
+  const begin = fresh({ ...story.project.variables }, new Set());
   begin.start(story.project.start);
   keep(begin, -1, '');
 
@@ -152,7 +175,7 @@ export function explore(story, limits = {}) {
     }
   });
   const reading = endings.size && low[0] !== undefined ? { shortest: low[0], longest: high[0] } : null;
-  return { scenes, options: offered, endings: [...endings.values()], endless: [...new Set([...loops, ...stuck])], complete, states: nodes.length, reading };
+  return { scenes, options: offered, endings: [...endings.values()], endless: [...new Set([...loops, ...stuck])], unseen, complete, states: nodes.length, reading };
 }
 
 // What the played part of the story shows, in the same shape as issues() in story.js:
@@ -169,6 +192,7 @@ export function playedIssues(story, played) {
     });
   }
   for (const id of played.endless) found.push({ id, step: 0, box: 0, message: 'A play can loop here for ever' });
+  found.push(...played.unseen);
   return found;
 }
 
