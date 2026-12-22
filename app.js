@@ -1,7 +1,8 @@
 import { Runner } from './runner.js';
 import { GitHub, sync, SyncError } from './sync.js';
 import * as store from './store.js';
-import { clone, fromZip, issues, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, FORMAT } from './story.js';
+import { adjust, fitOf, fitStyle, setFit } from './fit.js';
+import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, EFFECTS, FORMAT } from './story.js';
 import { variableUses } from './variable-uses.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -92,7 +93,7 @@ const place = (id, cls = 'bgth') => img(places()[id]?.image, cls);
 // look is a Runner, which knows who is on stage; beat is what is being said or asked.
 function stage(look, beat, live) {
   let h = place(look.background, 'back');
-  for (const [id, at] of Object.entries(look.cast)) h += `<div class="who ${at.position}${beat?.character && beat.character !== id ? ' dim' : ''}">${sprite(id, at.pose, '')}</div>`;
+  for (const [id, at] of Object.entries(look.cast)) h += `<div class="who ${at.position}${beat?.character && beat.character !== id ? ' dim' : ''}" style="${fitStyle(people()[id]?.poses?.[at.pose])}">${sprite(id, at.pose, '')}</div>`;
   if (beat?.type === 'text') {
     const color = /^#[0-9a-f]{6}$/i.test(people()[beat.character]?.color) ? people()[beat.character].color : '#2440e0';
     h += `<div class="say">${beat.character ? `<b style="background:${color}">${esc(personName(beat.character))}</b>` : ''}${esc(beat.text) || '…'}</div>`;
@@ -113,7 +114,11 @@ function beatOf(s, box) {
 const select = (a, options, value, label, extra = '') => `<select data-a="${a}" aria-label="${label}" ${extra}>${options.map(([v, text]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>`;
 const sceneOptions = first => [['', first], ...sceneIds(S).map(id => [id, sceneName(id)])];
 const tuneOptions = () => [['none', 'No music'], ...Object.keys(tunes()).map(id => [id, tuneName(id)])];
-const varOptions = (value, before = []) => [...before, ...[...new Set([...Object.keys(S.project.variables), value].filter(Boolean))].map(v => [v, v]), ['+new', 'New variable…']];
+const textVar = name => isText(S.project.variables, name);
+// What a typed value is stored as: text for a text variable, otherwise a number.
+const valueOf = (name, v) => textVar(name) ? String(v ?? '') : Number(v) || 0;
+// only: true lists text variables, false lists number variables, undefined lists both. The current value is always listed.
+const varOptions = (value, before = [], only) => [...before, ...[...new Set([...Object.keys(S.project.variables).filter(v => only === undefined || textVar(v) === only), value].filter(Boolean))].map(v => [v, v]), ['+new', 'New variable…']];
 const area = (id, a, value, hint, label) => `<textarea id="${id}" data-a="${a}" rows="1" placeholder="${hint}" aria-label="${label}">${esc(value)}</textarea>`;
 const notesBox = s => `<label class="notes"><span>Notes to self <small>Players never see these.</small></span><textarea data-a="notes" rows="1" placeholder="Ideas, reminders, what this scene needs to do" aria-label="Notes to self">${esc(s.notes)}</textarea></label>`;
 
@@ -141,15 +146,27 @@ function card(s, i) {
   if (s.type === 'show') h = row('<b>Show</b>' + who + posePick(s) + spots(s, SPOTS.slice(0, 3)));
   if (s.type === 'sound') h = row(`<b>Play sound</b>${Object.keys(sounds()).length ? `<div class="w170">${select('sound', [...(s.sound in sounds() ? [] : [['', 'Choose a sound']]), ...Object.keys(sounds()).map(id => [id, sounds()[id].name])], s.sound, 'Sound')}</div><button class="ic" data-a="listen" data-kind="sounds" data-v="${esc(s.sound)}" aria-label="Listen">${PLAY}</button>` : '<button class="out" data-a="view" data-v="library" data-tab="sounds">Add sounds to the library</button>'}`);
   if (s.type === 'if') h = row('<b>Jump to another scene</b>') + `<div class="row setup">${rule('jump', s.if, 'Always', 'If ')}<div>${select('jumpTo', sceneOptions('Choose a scene').map(([v, t]) => [v, v ? 'Go to ' + t : t]), s.to, 'Scene to go to')}</div></div>`;
-  if (s.type === 'set') h = row(`<div class="w90">${select('op', [['add', 'Add'], ['set', 'Set']], s.op, 'Add or set')}</div><input id="nu${i}" class="w90" data-a="value" type="number" step="any" value="${esc(s.value)}" aria-label="Amount"><b>${s.op === 'set' ? 'as' : 'to'}</b><div class="w170">${select('var', varOptions(s.var), s.var, 'Variable')}</div>`);
-  if (s.type === 'event') h = row('<b>Run gameplay in Godot</b>') + `<div class="row setup"><input id="ev${i}" data-a="name" value="${esc(s.name)}" placeholder="fishing_minigame" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Gameplay name"><div>${select('saveAs', varOptions(s.save_as, [['', 'Don’t save the result']]).map(([v, t]) => [v, v && v !== '+new' ? 'Save result as ' + t : t]), s.save_as, 'Save the result')}</div></div>`;
+  if (s.type === 'set') {
+    const text = textVar(s.var);
+    h = row((text ? '<b>Set</b>' : `<div class="w90">${select('op', [['add', 'Add'], ['set', 'Set']], s.op, 'Add or set')}</div>`)
+      + (text ? `<input id="nu${i}" class="w170" data-a="value" value="${esc(s.value)}" placeholder="Text" aria-label="Text">` : `<input id="nu${i}" class="w90" data-a="value" type="number" step="any" value="${esc(s.value)}" aria-label="Amount">`)
+      + `<b>${s.op === 'set' ? 'as' : 'to'}</b><div class="w170">${select('var', varOptions(s.var), s.var, 'Variable')}</div>`);
+  }
+  if (s.type === 'wait') h = row(`<b>Pause for</b><input id="nu${i}" class="w90" data-a="seconds" type="number" min="0.5" step="0.5" value="${esc(s.seconds)}" aria-label="Seconds"><b>seconds</b>`);
+  if (s.type === 'effect') h = row(`<b>Effect</b><div class="w170">${select('effect', [...(Object.hasOwn(EFFECTS, s.effect) ? [] : [['', 'Choose an effect']]), ...Object.entries(EFFECTS)], s.effect, 'Effect')}</div>`);
+  if (s.type === 'ask') h = row('<b>Ask</b>') + area(`tx${i}-0`, 'prompt', s.prompt, 'Question, such as “What is your name?”', 'Question')
+    + `<div class="row"><b>Saved as</b><div class="w170">${select('askVar', varOptions(s.var, [['', 'Choose a variable']], true), s.var, 'Variable for the answer')}</div><input class="w170" data-a="default" value="${esc(s.default)}" placeholder="If left empty" aria-label="Answer if left empty"></div>`;
+  if (s.type === 'event') h = row('<b>Run gameplay in Godot</b>') + `<div class="row setup"><input id="ev${i}" data-a="name" value="${esc(s.name)}" placeholder="fishing_minigame" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Gameplay name"><div>${select('saveAs', varOptions(s.save_as, [['', 'Don’t save the result']], false).map(([v, t]) => [v, v && v !== '+new' ? 'Save result as ' + t : t]), s.save_as, 'Save the result')}</div></div>`;
   return `<article class="step" data-i="${i}">${h}</article>`;
 }
 
-// A rule such as "mia_trust is at least 2". none labels having no rule.
+// A rule such as "mia_trust is at least 2". none labels having no rule. Text can only be "is" or "is not".
 function rule(prefix, r, none, lead) {
   const vars = varOptions(r?.var, [['', none]]).map(([v, t]) => [v, v && v !== '+new' ? lead + t : t]);
-  return `<div class="cond">${select(prefix + 'If', vars, r?.var ?? '', 'Condition')}${r ? select(prefix + 'Op', OPS, r.op, 'Comparison') + `<input class="w90" data-a="${prefix}Value" type="number" step="any" inputmode="decimal" value="${esc(r.value)}" aria-label="Value">` : ''}</div>`;
+  const text = r && textVar(r.var), ops = text ? OPS.filter(([op]) => op === '==' || op === '!=') : OPS;
+  return `<div class="cond">${select(prefix + 'If', vars, r?.var ?? '', 'Condition')}${r ? select(prefix + 'Op', ops, r.op, 'Comparison') + (text
+    ? `<input class="w170" data-a="${prefix}Value" value="${esc(r.value)}" aria-label="Text">`
+    : `<input class="w90" data-a="${prefix}Value" type="number" step="any" inputmode="decimal" value="${esc(r.value)}" aria-label="Value">`) : ''}</div>`;
 }
 
 function drawSide() {
@@ -288,15 +305,20 @@ function setCharacter(steps, i, character) {
   steps[i] = { ...textStep(character, i - 1), id, background, music, boxes };
 }
 function fresh(type) {
-  const id = newId('s'), onStage = Object.keys(stageAt(S.sel).cast), variables = Object.keys(S.project.variables);
+  const id = newId('s'), onStage = Object.keys(stageAt(S.sel).cast), vars = S.project.variables;
+  const numbers = Object.keys(vars).filter(v => !textVar(v)), texts = Object.keys(vars).filter(textVar);
   return {
     choice: () => ({ id, type, prompt: '', options: [newOption(), newOption()] }),
     background: () => ({ id, type, background: Object.keys(places()).find(b => b !== stageAt(S.sel).background) ?? scene().background }),
     hide: () => ({ id, type, character: onStage[0] ?? Object.keys(people())[0] ?? '' }),
     show: () => { const character = Object.keys(people()).find(c => !onStage.includes(c)) ?? Object.keys(people())[0] ?? ''; return { id, type, character, ...placement(character, S.sel) }; },
     sound: () => ({ id, type, sound: recent.sound?.find(v => v in sounds()) ?? Object.keys(sounds())[0] ?? '' }),
-    if: () => ({ id, type, ...(variables.length && { if: { var: variables[0], op: '>=', value: 1 } }), to: '' }),
-    set: () => ({ id, type, var: variables[0] ?? 'points', op: 'add', value: 1 }),
+    wait: () => ({ id, type, seconds: 1 }),
+    effect: () => ({ id, type, effect: 'shake' }),
+    // Saves the answer in the first text variable, or makes player_name (see insert).
+    ask: () => { const name = texts[0] ?? (vars.player_name === undefined ? 'player_name' : ''); return { id, type, prompt: '', var: name, default: vars[name] ?? '' }; },
+    if: () => ({ id, type, ...(numbers.length && { if: { var: numbers[0], op: '>=', value: 1 } }), to: '' }),
+    set: () => ({ id, type, var: numbers[0] ?? 'points', op: 'add', value: 1 }),
     event: () => ({ id, type, name: '', args: {}, save_as: '' }),
   }[type]();
 }
@@ -305,6 +327,7 @@ function insert(step) {
   change(s => {
     s.steps.splice(at, 0, step);
     if (step.type === 'set') S.project.variables[step.var] ??= 0;
+    if (step.type === 'ask' && step.var) S.project.variables[step.var] ??= '';
     S.sel = at; S.sub = 0;
   });
   focusBox(at);
@@ -323,6 +346,18 @@ function addBox(i, k) {
 function removeBox(i, k) {
   change(s => { s.steps[i].boxes.splice(k, 1); S.sel = i; S.sub = Math.max(0, k - 1); });
   focusBox(i, S.sub, true);
+}
+// Writes text into a text box in place of the selection, then selects [from, to] in the new text.
+function writeInBox(i, k, [start, end], text, [from, to], extra = () => {}) {
+  const old = scene().steps[i].boxes[k].text;
+  change(x => { x.steps[i].boxes[k].text = old.slice(0, start) + text + old.slice(end); S.sel = i; S.sub = k; extra(); });
+  focusBox(i, k);
+  $(`#tx${i}-${k}`).setSelectionRange(from, to);
+}
+// Puts the mark around the selection, or between two marks at the cursor. The selection stays on the same words.
+function wrapInBox(i, k, [start, end], mark) {
+  const body = scene().steps[i].boxes[k].text.slice(start, end);
+  writeInBox(i, k, [start, end], mark + body + mark, [start + mark.length, end + mark.length]);
 }
 // Follow whichever step and text box the writer touches.
 function follow(target) {
@@ -418,7 +453,9 @@ function drawLibrary() {
     h += list('music', 'Music', 'the music') + list('sounds', 'Sounds', 'the sound') + '<p>Music loops until it changes. Sounds play once. Godot plays MP3, OGG and WAV files.</p>';
   }
   if (libTab === 'variables') {
-    h += `<p>Variables count things such as trust or money. Choices, jumps and gameplay can change them and check them.</p>${Object.entries(S.project.variables).map(([v, start]) => `<div class="ent row" data-kind="variables" data-id="${esc(v)}">${field('varName', v, 'Variable name', 'class="big" autocapitalize="off" autocorrect="off" spellcheck="false"')}<label>Starts at<input class="w90" data-lib="start" type="number" step="any" inputmode="decimal" value="${esc(start)}"></label>${n('variable', v) ? `<button class="tally" data-a="whereVar" data-id="${esc(v)}" aria-expanded="${openVar === v}">${usedText(n('variable', v))}</button>` : `<small>${usedText(0)}</small>`}<button class="ic" data-a="dropVariable" aria-label="Delete ${esc(v)}"${n('variable', v) ? ' disabled title="Still used"' : ''}>${CROSS}</button>${openVar === v ? usesOf(v) : ''}</div>`).join('')}<button class="out" data-a="addVariable">Add a variable</button>`;
+    h += `<p>Variables hold a number, such as trust or money, or text, such as a name. Choices, jumps, gameplay and questions can change them and check them.</p>${Object.entries(S.project.variables).map(([v, start]) => `<div class="ent row" data-kind="variables" data-id="${esc(v)}">${field('varName', v, 'Variable name', 'class="big" autocapitalize="off" autocorrect="off" spellcheck="false"')}<select class="w170" data-lib="kind" aria-label="Kind of ${esc(v)}"><option value="number"${textVar(v) ? '' : ' selected'}>Number</option><option value="text"${textVar(v) ? ' selected' : ''}>Text</option></select><label>Starts at${textVar(v)
+      ? `<input class="w170" data-lib="start" value="${esc(start)}" aria-label="Starting text">`
+      : `<input class="w90" data-lib="start" type="number" step="any" inputmode="decimal" value="${esc(start)}">`}</label>${n('variable', v) ? `<button class="tally" data-a="whereVar" data-id="${esc(v)}" aria-expanded="${openVar === v}">${usedText(n('variable', v))}</button>` : `<small>${usedText(0)}</small>`}<button class="ic" data-a="dropVariable" aria-label="Delete ${esc(v)}"${n('variable', v) ? ' disabled title="Still used"' : ''}>${CROSS}</button>${openVar === v ? usesOf(v) : ''}</div>`).join('')}<button class="out" data-a="addVariable">Add a variable</button>`;
   }
   $('#wide').innerHTML = `<div class="lib">${h}</div>`;
 }
@@ -436,13 +473,29 @@ function changeLibrary(edit, key) {
 }
 function libInput(e) {
   const { kind, id, pose } = libSpot(e), v = e.value;
-  if (e.dataset.lib === 'start') return change(() => { S.project.variables[id] = Number(v) || 0; }, 'start' + id);
+  if (e.dataset.lib === 'start') return change(() => { S.project.variables[id] = valueOf(id, v); }, 'start' + id);
+  if (e.dataset.lib === 'kind') return changeKind(id, v);
   if (e.dataset.lib === 'varName') return;
   changeLibrary(lib => {
     const what = lib[kind][id];
     if (e.dataset.lib === 'pose') what.poses[pose].name = v;
     else what[e.dataset.lib] = v;
   }, `lib${kind}${id}${pose}${e.dataset.lib}`);
+}
+// Changes every step of every scene, keeping scenes that don't change as they are.
+function everyStep(edit) {
+  for (const sid in S.scenes) {
+    const s = clone(S.scenes[sid]);
+    s.steps.forEach(edit);
+    if (JSON.stringify(s) !== JSON.stringify(S.scenes[sid])) S.scenes[sid] = s;
+  }
+}
+// Puts a variable name into {braces} wherever a step or a character says it.
+function renameBraces(x, from, to) {
+  const put = text => text.replaceAll(`{${from}}`, `{${to}}`);
+  for (const b of x.boxes ?? []) b.text = put(b.text);
+  for (const o of x.options ?? []) o.text = put(o.text);
+  if (x.prompt !== undefined) x.prompt = put(x.prompt);
 }
 function renameVariable(from, wanted) {
   const to = slug(wanted, {}, '');
@@ -451,18 +504,30 @@ function renameVariable(from, wanted) {
   change(() => {
     S.project.variables = Object.fromEntries(Object.entries(S.project.variables).map(([k, v]) => [k === from ? to : k, v]));
     const point = r => { if (r?.var === from) r.var = to; };
-    for (const sid in S.scenes) {
-      const s = clone(S.scenes[sid]);
-      for (const x of s.steps) {
-        if (x.type === 'set' && x.var === from) x.var = to;
-        if (x.type === 'event' && x.save_as === from) x.save_as = to;
-        point(x.if);
-        for (const o of x.options ?? []) point(o.if);
-      }
-      if (JSON.stringify(s) !== JSON.stringify(S.scenes[sid])) S.scenes[sid] = s;
-    }
+    everyStep(x => {
+      if ((x.type === 'set' || x.type === 'ask') && x.var === from) x.var = to;
+      if (x.type === 'event' && x.save_as === from) x.save_as = to;
+      point(x.if);
+      for (const o of x.options ?? []) point(o.if);
+      renameBraces(x, from, to);
+    });
+    S.library = clone(S.library);
+    for (const c of Object.values(S.library.characters)) c.name = c.name.replaceAll(`{${from}}`, `{${to}}`);
   });
   notice('');
+}
+// A variable’s kind decides what its starting value and its uses look like: "" for text, 0 for numbers.
+function changeKind(name, kind) {
+  const text = kind === 'text';
+  if (text === textVar(name)) return;
+  change(() => {
+    S.project.variables = { ...S.project.variables, [name]: text ? '' : 0 };
+    everyStep(x => {
+      if (x.type === 'set' && x.var === name) Object.assign(x, { op: text ? 'set' : x.op, value: valueOf(name, x.value) });
+      if (x.type === 'event' && x.save_as === name && text) x.save_as = '';
+      for (const r of [x.if, ...(x.options ?? []).map(o => o.if)]) if (r?.var === name) Object.assign(r, text ? { op: '==', value: '' } : { op: '>=', value: 1 });
+    });
+  });
 }
 
 // Files from the iPad: Photos, Files or the camera.
@@ -555,8 +620,9 @@ const libActions = {
   },
   poseMenu(e) {
     const { id, pose } = libSpot(e), n = usage(S).get(`pose:${id}/${pose}`) ?? 0;
-    pop(e, [['replace', 'Replace the picture'], ['delete', n ? `Can’t delete: ${usedText(n).toLowerCase()}` : 'Delete this pose', false, !!n]], '', what => {
+    pop(e, [['replace', 'Replace the picture'], ['fit', 'Size and place'], ['delete', n ? `Can’t delete: ${usedText(n).toLowerCase()}` : 'Delete this pose', false, !!n]], '', what => {
       if (what === 'replace') return libActions.replace(e);
+      if (what === 'fit') return fitPose(id, pose);
       changeLibrary(lib => { delete lib.characters[id].poses[pose]; });
     });
   },
@@ -569,6 +635,33 @@ const libActions = {
     change(() => { delete S.project.variables[id]; });
   },
 };
+
+// Sizing a pose. The picture is shown on a stage, so the writer sees where it will sit.
+let fitting = { id: '', pose: '', where: 'center' };
+const FIT_PLACES = [['left', 'Left'], ['center', 'Middle'], ['right', 'Right']];
+const FIT_ACTIONS = [['size-', 'Smaller'], ['size+', 'Bigger'], ['lift+', 'Higher'], ['lift-', 'Lower'], ['reset', 'Reset']];
+function fitPose(id, pose) {
+  fitting = { id, pose, where: 'center' };
+  dialog(fitHtml(), [['done', 'Done', 'pri']], 'fit').then(closeDialog);
+}
+function fitHtml() {
+  const { id, pose, where } = fitting, c = people()[id], p = c.poses[pose], fit = fitOf(p), bg = Object.keys(places())[0];
+  return `<h2>Size and place ${esc(p.name)}</h2>
+  <p class="hint">Set this once. It applies wherever this pose is shown.</p>
+  <div class="stage">${img(places()[bg]?.image, 'back')}<div class="who ${where}" style="${fitStyle(p)}">${sprite(id, pose, '')}</div></div>
+  <div class="row" role="group" aria-label="Where to preview">${FIT_PLACES.map(([v, t]) => `<button class="out" data-fit="where" data-v="${v}" aria-pressed="${where === v}">${t}</button>`).join('')}</div>
+  <div class="row" role="group" aria-label="Adjust">${FIT_ACTIONS.map(([v, t]) => `<button class="out" data-fit="${v}">${t}</button>`).join('')}</div>
+  <p class="hint">Size ${Math.round(fit.size * 100)}%, height ${fit.lift}%.</p>
+  <div class="row"><button class="out" data-fit="copy">Use these for every pose of ${esc(c.name)}</button></div>`;
+}
+function fitStep(b) {
+  const { id, pose } = fitting, k = b.dataset.fit;
+  if (k === 'where') fitting.where = b.dataset.v;
+  else if (k === 'copy') changeLibrary(lib => { const poses = lib.characters[id].poses, fit = fitOf(poses[pose]); for (const p in poses) poses[p] = setFit(poses[p], fit); });
+  else changeLibrary(lib => { const poses = lib.characters[id].poses; poses[pose] = setFit(poses[pose], adjust(fitOf(poses[pose]), k)); }, `fit${id}${pose}`);
+  $('#dlg .dbody').innerHTML = fitHtml();
+  $$('#dlg [data-fit]').find(x => x.dataset.fit === k && x.dataset.v === b.dataset.v)?.focus();
+}
 
 // ---------- buttons ----------
 const A = {
@@ -592,8 +685,17 @@ const A = {
   },
   addBox: (e, s, i) => addBox(i, s.boxes.length),
   boxMenu(e, s, i) {
-    const k = +e.closest('.tb').dataset.k, n = s.boxes.length;
-    pop(e, [...(k ? [['split', 'Start a new group here'], ['up', 'Move up']] : []), ...(k < n - 1 ? [['down', 'Move down']] : []), ['delete', n > 1 ? 'Delete text box' : 'Clear text']], '', what => {
+    // Opening the menu moves focus, so the selection is remembered first.
+    const k = +e.closest('.tb').dataset.k, n = s.boxes.length, ta = e.closest('.tb').querySelector('textarea'), at = [ta.selectionStart, ta.selectionEnd];
+    pop(e, [['bold', 'Bold'], ['italic', 'Italic'], ['variable', 'Insert a variable'], ...(k ? [['split', 'Start a new group here'], ['up', 'Move up']] : []), ...(k < n - 1 ? [['down', 'Move down']] : []), ['delete', n > 1 ? 'Delete text box' : 'Clear text']], '', what => {
+      if (what === 'bold') return wrapInBox(i, k, at, '**');
+      if (what === 'italic') return wrapInBox(i, k, at, '*');
+      if (what === 'variable') return pop(e, [...Object.keys(S.project.variables).map(v => [v, esc(v)]), ['+new', 'New variable…']], '', name => {
+        const v = name === '+new' ? askVariable() : name;
+        if (!v) return;
+        const put = `{${v}}`;
+        writeInBox(i, k, at, put, [at[0] + put.length, at[0] + put.length], () => { S.project.variables = { ...S.project.variables, [v]: S.project.variables[v] ?? 0 }; });
+      });
       if (what === 'delete' && n > 1) return removeBox(i, k);
       change(x => {
         const boxes = x.steps[i].boxes;
@@ -672,14 +774,18 @@ const typed = { // (step, value, box or option number)
   text: (s, v, n) => { s.boxes[n].text = v; },
   prompt: (s, v) => { s.prompt = v; },
   optionText: (s, v, n) => { s.options[n].text = v; },
-  value: (s, v) => { s.value = Number(v) || 0; },
-  optionValue: (s, v, n) => { s.options[n].if.value = Number(v) || 0; },
-  jumpValue: (s, v) => { s.if.value = Number(v) || 0; },
+  value: (s, v) => { s.value = valueOf(s.var, v); },
+  optionValue: (s, v, n) => { s.options[n].if.value = valueOf(s.options[n].if.var, v); },
+  jumpValue: (s, v) => { s.if.value = valueOf(s.if.var, v); },
+  seconds: (s, v) => { s.seconds = Math.max(0.1, Number(v) || 0); },
+  default: (s, v) => { s.default = v; },
   name: (s, v) => { s.name = v; },
 };
 const chosen = {
   op: (s, v) => { s.op = v; },
-  var: (s, v) => { s.var = v; },
+  var: (s, v) => { s.var = v; s.value = valueOf(v, s.value); if (textVar(v)) s.op = 'set'; },
+  askVar: (s, v) => { s.var = v; },
+  effect: (s, v) => { s.effect = v; },
   saveAs: (s, v) => { s.save_as = v; },
   optionTo: (s, v, n) => { s.options[n].to = v; },
   optionIf: (s, v, n) => setRule(s.options[n], v),
@@ -691,7 +797,7 @@ const chosen = {
 };
 function setRule(holder, v) {
   if (!v) delete holder.if;
-  else if (holder.if?.var !== v) holder.if = { var: v, op: '>=', value: 1 };
+  else if (holder.if?.var !== v) holder.if = textVar(v) ? { var: v, op: '==', value: '' } : { var: v, op: '>=', value: 1 };
 }
 document.addEventListener('input', ev => {
   const e = ev.target, a = e.dataset.a;
@@ -715,9 +821,11 @@ document.addEventListener('input', ev => {
   if (e.tagName !== 'SELECT') return;
   let value = e.value;
   if (value === '+new') {
+    // A new variable is a number, except for an ask step, which needs text.
+    const text = scene().steps[i]?.type === 'ask';
     value = askVariable();
     if (value === null) return draw();
-    change(s => { S.project.variables[value] ??= 0; chosen[a](s.steps[i], value, n); });
+    change(s => { S.project.variables[value] ??= text ? '' : 0; chosen[a](s.steps[i], value, n); });
   } else if (a === 'next') change(s => { s.next = value; });
   else if (a === 'music') change(s => { (step ? s.steps[i] : s).music = value; });
   else if (chosen[a]) change(s => chosen[a](s.steps[i], value, n));
@@ -747,6 +855,7 @@ document.addEventListener('click', ev => {
   if (ev.target.closest('#dlg')) {
     const b = ev.target.closest('[data-dlg]');
     if (b) reply(b.dataset.dlg);
+    if (ev.target.closest('[data-fit]')) fitStep(ev.target.closest('[data-fit]'));
     return;
   }
   const pick = ev.target.closest('[data-pick]');
@@ -1050,7 +1159,9 @@ function scriptOf(scene) {
     if (s.type === 'text') return s.boxes.map(b => `${personName(s.character)}: ${b.text}`);
     if (s.type === 'choice') return [`Choice: ${s.prompt}`, ...s.options.map(o => `→ ${o.text}${o.to ? ` (to ${sceneName(o.to)})` : ''}`)];
     return [`[${{ background: () => `Background: ${places()[s.background]?.name ?? s.background}`, show: () => `${personName(s.character)} appears`, hide: () => `${personName(s.character)} leaves`,
-      set: () => `${s.op === 'set' ? 'Set' : 'Add'} ${s.value} ${s.op === 'set' ? 'as' : 'to'} ${s.var}`, if: () => `Jump to ${sceneName(s.to)}`, sound: () => `Sound: ${sounds()[s.sound]?.name ?? s.sound}`, event: () => `Gameplay: ${s.name}` }[s.type]?.() ?? s.type}]`];
+      set: () => `${s.op === 'set' ? 'Set' : 'Add'} ${s.value} ${s.op === 'set' ? 'as' : 'to'} ${s.var}`, if: () => `Jump to ${sceneName(s.to)}`, sound: () => `Sound: ${sounds()[s.sound]?.name ?? s.sound}`, event: () => `Gameplay: ${s.name}`,
+      wait: () => `Pause for ${s.seconds} ${s.seconds === 1 ? 'second' : 'seconds'}`, effect: () => `Effect: ${EFFECTS[s.effect] ?? s.effect}`,
+      ask: () => `Asks “${s.prompt}”, saved as ${s.var}${s.default ? `, or “${s.default}” if left empty` : ''}` }[s.type]?.() ?? s.type}]`];
   };
   return [`# ${scene.title || scene.id}`, ...scene.steps.flatMap(say)];
 }
