@@ -191,6 +191,8 @@ export function mountReader(root, { story, files }) {
       who.style.transform = fitStyle(pose);
       parts.push(who);
     }
+    const mood = story.scenes[runner.scene]?.mood;
+    if (mood) parts.push(el('i', { className: `mood ${mood}` }));
     if (beat.type === 'text') parts.push(talk(beat));
     if (beat.type === 'choice') parts.push(options(el('p', {}, ...formatted(beat.prompt)), ...beat.options.map(o => el('button', { textContent: plain(o.text) || '…', onclick: () => pick(o) }))));
     if (beat.type === 'event') parts.push(options(el('p', { textContent: `A minigame goes here: ${beat.name}` }),

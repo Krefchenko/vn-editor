@@ -7,7 +7,7 @@ import { background, character, designBackground, designCharacter, POSES, random
 import * as store from './store.js';
 import { adjust, fitOf, fitStyle, setFit } from './fit.js';
 import * as versions from './versions.js';
-import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, EFFECTS, FORMAT } from './story.js';
+import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, EFFECTS, FORMAT, MOODS } from './story.js';
 import { variableUses } from './variable-uses.js';
 import { HELP, TEXT_HELP } from './help.js';
 import { startSheet } from './starter.js';
@@ -131,6 +131,8 @@ const place = (id, cls = 'bgth') => img(places()[id]?.image, cls);
 function stage(look, beat, live) {
   let h = place(look.background, 'back');
   for (const [id, at] of Object.entries(look.cast)) h += `<div class="who ${at.position}${beat?.character && beat.character !== id ? ' dim' : ''}" style="${fitStyle(people()[id]?.poses?.[at.pose])}">${sprite(id, at.pose, '')}</div>`;
+  const mood = look.story.scenes[look.scene]?.mood;
+  if (mood) h += `<i class="mood ${esc(mood)}"></i>`;
   if (beat?.type === 'text') {
     const color = /^#[0-9a-f]{6}$/i.test(people()[beat.character]?.color) ? people()[beat.character].color : '#2440e0';
     h += `<div class="say">${beat.character ? `<b style="background:${color}">${esc(look.fill(personName(beat.character)))}</b>` : ''}${toHtml(esc(beat.text)) || '…'}</div>`;
@@ -263,7 +265,7 @@ function draw() {
     drawText(scriptHost);
   } else {
     if (barShown) { $('#add').innerHTML = addBar; barShown = false; }
-    $('#list').innerHTML = writeSwitch('cards') + `<div class="set"><label>Background<button class="pick" data-a="background" data-scene>${place(s.background)}<span>${esc(places()[s.background]?.name ?? 'Choose')}</span></button></label><label>Music${select('music', [['', 'Keep what’s playing'], ...tuneOptions()], s.music, 'Music', 'data-scene')}</label></div>`
+    $('#list').innerHTML = writeSwitch('cards') + `<div class="set"><label>Background<button class="pick" data-a="background" data-scene>${place(s.background)}<span>${esc(places()[s.background]?.name ?? 'Choose')}</span></button></label><label>Music${select('music', [['', 'Keep what’s playing'], ...tuneOptions()], s.music, 'Music', 'data-scene')}</label><label>Mood${select('mood', [['', 'Normal'], ...Object.entries(MOODS)], s.mood ?? '', 'Mood', 'data-scene')}</label></div>`
     + notesBox(s)
     + s.steps.map(card).join('')
     + `<div class="end"><label>When this scene ends, go to${select('next', sceneOptions('Nowhere, unless a choice leads on'), s.next, 'Next scene')}</label><label>Scene name in Godot<input id="sid" value="${esc(S.cur)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>`;
@@ -1008,6 +1010,7 @@ document.addEventListener('input', async ev => {
     change(s => { S.project.variables[value] ??= text ? '' : 0; chosen[a](s.steps[i], value, n); });
   } else if (a === 'next') change(s => { s.next = value; });
   else if (a === 'music') change(s => { (step ? s.steps[i] : s).music = value; });
+  else if (a === 'mood') change(s => { s.mood = value; });
   else if (chosen[a]) change(s => chosen[a](s.steps[i], value, n));
   $(`${step ? `.step[data-i="${i}"] ` : ''}${e.closest('.opt') ? `.opt[data-n="${n}"] ` : ''}select[data-a="${a}"]`)?.focus({ preventScroll: true });
 });

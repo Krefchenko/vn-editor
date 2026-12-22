@@ -1,10 +1,11 @@
-import { newId } from './story.js';
+import { MOODS, newId } from './story.js';
 
 // The writing script: a whole scene as plain text, one line per text box.
 //
 //   # Title                              first line only, optional
 //   @background Café                     scene background, before the first step. "@background" alone means none
 //   @music Soft piano                    scene music, before the first step. "none" is silence
+//   @mood dark                           scene mood, before the first step: dim, dark, cold or off-kilter
 //   The bell still sticks.               a plain line is its own text box, in the narrator's group
 //   Jo (Waving, right): Hello.           a speaker line starts a group: name, (pose, position), text
 //   Sit, sit.                            a plain line under a speaker is the next box of that group
@@ -60,6 +61,7 @@ export function toScript(scene, story) {
   const first = scene.steps[0];
   if (scene.background || first?.type === 'background') out.push('@background ' + (scene.background ? bg(scene.background) : ''));
   if (scene.music) out.push('@music ' + music(scene.music));
+  if (scene.mood) out.push('@mood ' + scene.mood);
 
   // A blank line before each step that follows other steps, but not between a run of @ lines.
   const header = out.length;
@@ -171,9 +173,10 @@ function keepIds(steps, old) {
 
 export function fromScript(text, scene, story, makeId = newId) {
   const lib = story.library, problems = [], steps = [], lines = text.split('\n');
-  const result = { id: scene.id, title: scene.title, background: scene.background, music: scene.music, next: scene.next, steps };
+  const result = { id: scene.id, title: scene.title, background: scene.background, music: scene.music, next: scene.next, ...(scene.mood !== undefined && { mood: scene.mood }), steps };
   const stage = {}, lastOf = {};
-  let group = null, choice = null, open = null, pendingMusic = null, headerBg = false, headerMusic = false, n = 0;
+  let group = null, choice = null, open = null, pendingMusic = null, n = 0;
+  const headers = new Set();
   const problem = (message, missing) => problems.push({ line: n + 1, message, ...(missing && { missing }) });
   // What the scene already uses, so an id missing from the library is read back without a problem.
   const used = { characters: new Set(), poses: new Set(), backgrounds: new Set(), music: new Set(), sounds: new Set(), variables: new Set() };
@@ -304,13 +307,15 @@ export function fromScript(text, scene, story, makeId = newId) {
   let start = 0;
   if (lines[0] === '#' || lines[0]?.startsWith('# ')) { result.title = lines[0] === '#' ? '' : lines[0].slice(2); start = 1; }
   for (; start < lines.length; start++) {
-    const m = lines[start].match(/^@(background|music)(?: (.*))?$/);
-    if (!m || (m[1] === 'background' && headerBg) || (m[1] === 'music' && headerMusic)) break;
+    const m = lines[start].match(/^@(background|music|mood)(?: (.*))?$/);
+    if (!m || headers.has(m[1])) break;
+    headers.add(m[1]);
     n = start;
-    if (m[1] === 'background') result.background = named('backgrounds', (m[2] ?? '').trim(), 'background');
-    else result.music = (m[2] ?? '').trim() === 'none' ? 'none' : named('music', (m[2] ?? '').trim(), 'music');
-    if (m[1] === 'background') headerBg = true;
-    else headerMusic = true;
+    const value = (m[2] ?? '').trim();
+    if (m[1] === 'background') result.background = named('backgrounds', value, 'background');
+    else if (m[1] === 'music') result.music = value === 'none' ? 'none' : named('music', value, 'music');
+    else if (Object.hasOwn(MOODS, value)) result.mood = value;
+    else problem(`“${value}” is not a mood. Use dim, dark, cold or off-kilter, or leave the line out.`);
   }
   const where = Array(Math.max(0, start)).fill([0, 0]);
   const each = () => {

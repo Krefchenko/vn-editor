@@ -202,7 +202,7 @@ function insert(host, [text, [from, to]]) {
 
 // ---------- suggestions while typing ----------
 // A small list at the cursor. Enter picks only after the writer moved into the list, or just typed @ or ->.
-const COMMANDS = ['background', 'music', 'show', 'hide', 'sound', 'wait', 'effect', 'set', 'add', 'ask', 'jump', 'play', 'next'];
+const COMMANDS = ['background', 'music', 'mood', 'show', 'hide', 'sound', 'wait', 'effect', 'set', 'add', 'ask', 'jump', 'play', 'next'];
 const PLACES = ['left', 'center', 'right', 'off'];
 let hint = null, armed = false;
 

@@ -8,6 +8,9 @@ export const FORMAT = 3;
 // The screen effects a step can play, as the writer sees them.
 export const EFFECTS = { shake: 'Shake', flash: 'Flash', fade: 'Fade through black' };
 
+// The moods a scene can be set to. A mood changes the pictures for as long as the scene lasts, and leaves the text alone.
+export const MOODS = { dim: 'Dim', dark: 'Dark', cold: 'Cold', 'off-kilter': 'Off-kilter' };
+
 // A variable holds text when its starting value is text.
 export const isText = (variables, name) => typeof variables[name] === 'string';
 
@@ -167,6 +170,7 @@ export function issues(story, assets) {
 
 function sceneIssues(id, scene) {
   const found = [], add = (step, message, box = 0) => found.push({ id, step, box, message });
+  if (scene.mood && !Object.hasOwn(MOODS, scene.mood)) add(0, `The mood “${scene.mood}” isn’t one the stage knows. Use dim, dark, cold or Off-kilter, or Normal.`);
   scene.steps.forEach((s, i) => {
     if (s.type === 'text') s.boxes.forEach((b, k) => b.text.trim() || add(i, `Step ${i + 1}, text box ${k + 1} is empty`, k));
     if (s.type === 'ask') {

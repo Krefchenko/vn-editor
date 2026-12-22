@@ -32,6 +32,11 @@ button:disabled { opacity: .4; cursor: default; }
 .who.right { left: 55%; }
 .who img { width: 100%; height: 100%; object-fit: contain; }
 .who.dim { filter: brightness(.68); }
+.mood { position: absolute; inset: 0; pointer-events: none; }
+.mood.dim { background: #2b1830; opacity: .45; }
+.mood.dark { background: radial-gradient(ellipse at 50% 45%, #2b183000 25%, #2b1830 95%); opacity: .8; }
+.mood.cold { background: #2440e0; mix-blend-mode: multiply; opacity: .4; }
+.stage:has(.mood.off-kilter) .back { transform: rotate(-.7deg) scale(1.05); }
 
 .talk { position: absolute; left: 3%; right: 3%; bottom: 4%; min-height: 27%; display: flex; flex-direction: column; }
 .speaker { align-self: flex-start; margin-bottom: 6px; padding: 4px 14px; border-radius: 10px; color: #fffaf8; font-weight: 800; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
