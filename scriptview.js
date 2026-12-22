@@ -1,0 +1,260 @@
+// The Text view of the Write screen: a whole scene as one script, with helpers above and problems below.
+// app.js gives it a host with what it needs (the story, the current scene, change, select and a few actions).
+
+import { fromScript, toScript } from './script.js';
+
+// The script the writer last had for each scene object. Undo brings back a scene object, so its text comes back exactly.
+const texts = new WeakMap();
+let shown = null, found = { problems: [], lines: [] };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
+const $ = s => document.querySelector(s);
+
+export const scriptFor = (scene, story) => texts.get(scene) ?? toScript(scene, story);
+export const remember = (scene, text) => texts.set(scene, text);
+
+export const writeSwitch = mode => `<div class="seg write-mode" role="group" aria-label="How to write">`
+  + `<button data-a="writing" data-v="cards" aria-pressed="${mode === 'cards'}">Cards</button>`
+  + `<button data-a="writing" data-v="text" aria-pressed="${mode === 'text'}">Text</button></div>`;
+
+// Where the line starts in the text, counting from line 1.
+const lineStart = (text, line) => text.split('\n').slice(0, line - 1).reduce((at, l) => at + l.length + 1, 0);
+
+export function drawText(host) {
+  const story = host.story(), scene = host.scene();
+  if (!$('#script') || shown !== scene) {
+    $('#list').innerHTML = writeSwitch('text')
+      + '<div class="pane"><textarea id="script" class="script" aria-label="Scene script" spellcheck="true"></textarea>'
+      + '<ol id="probs" class="probs" aria-label="Problems"></ol>'
+      + '<p class="how"><button data-s="help">How this works</button></p></div>';
+    const ta = $('#script');
+    ta.value = scriptFor(scene, story);
+    shown = scene;
+    found = fromScript(ta.value, scene, story);
+    ta.addEventListener('input', () => typed(host));
+    ta.addEventListener('keydown', e => keys(host, e));
+    ta.addEventListener('blur', close);
+    ta.addEventListener('click', () => { follow(host); suggest(host); });
+    ta.addEventListener('keyup', e => /^(Arrow|Home|End|Page)/.test(e.key) && follow(host));
+    $('.pane').addEventListener('click', e => tapped(host, e));
+    grow(ta);
+  }
+  problems(host);
+}
+
+// Every change parses the text at once. The scene is replaced through change(), keyed so typing is one undo step.
+function typed(host, quiet = false) {
+  const ta = $('#script'), before = host.scene();
+  found = fromScript(ta.value, before, host.story());
+  host.change(s => Object.assign(s, found.scene), 'script' + host.sceneId());
+  remember(host.scene(), ta.value);
+  shown = host.scene();
+  grow(ta);
+  follow(host);
+  problems(host);
+  quiet ? close() : suggest(host);
+}
+
+// The preview and Play from here follow the line the cursor is on.
+function follow(host) {
+  const ta = $('#script');
+  if (!ta) return;
+  const line = ta.value.slice(0, ta.selectionStart).split('\n').length - 1;
+  const [step, box] = found.lines[line] ?? [0, 0];
+  host.select(step, box);
+}
+
+function problems(host) {
+  const list = $('#probs');
+  if (!list) return;
+  list.innerHTML = found.problems.map(p => `<li><button data-s="line" data-line="${p.line}">Line ${p.line}: ${esc(p.message)}</button>${action(p)}</li>`).join('');
+}
+
+const action = p => {
+  if (p.missing?.kind === 'character') return `<button class="out" data-s="addSpeaker" data-name="${esc(p.missing.name)}">Add ${esc(p.missing.name)}</button>`;
+  if (p.missing?.kind === 'scene') return `<button class="out" data-s="makeScene" data-name="${esc(p.missing.name)}">Make this scene</button>`;
+  return '';
+};
+
+function tapped(host, e) {
+  const b = e.target.closest('[data-s]');
+  if (!b) return;
+  const ta = $('#script');
+  if (b.dataset.s === 'help') return host.openHelp();
+  if (b.dataset.s === 'line') {
+    const at = lineStart(ta.value, +b.dataset.line);
+    ta.focus();
+    ta.setSelectionRange(at, at);
+    ta.scrollTop = Math.max(0, (+b.dataset.line - 2) * 28.8);
+    return follow(host);
+  }
+  if (b.dataset.s === 'addSpeaker') host.addSpeaker(b.dataset.name, ta.value);
+  if (b.dataset.s === 'makeScene') host.makeScene(b.dataset.name);
+  remember(host.scene(), ta.value);
+  shown = host.scene();
+  found = fromScript(ta.value, host.scene(), host.story());
+  problems(host);
+}
+
+function grow(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = ta.scrollHeight + 'px';
+}
+
+// ---------- helpers: the add bar in Text mode ----------
+// Each helper inserts a whole line at the cursor, with the part to change selected: [text, [from, to]].
+function items(host) {
+  const story = host.story(), lib = story.library;
+  const first = list => Object.values(list)[0]?.name ?? '';
+  const speakers = Object.values(lib.characters).map(c => [c.name, [c.name + ': ', [c.name.length + 2, c.name.length + 2]]]);
+  const show = Object.values(lib.characters)[0];
+  const variable = Object.keys(story.project.variables)[0] ?? 'points';
+  const other = Object.keys(story.scenes).find(id => id !== host.sceneId()) ?? 'next_scene';
+  return {
+    speakers,
+    rest: [
+      ['Choice', ['? Question\n- First option\n- Second option', [2, 10]]],
+      ['Background', [`@background ${first(lib.backgrounds)}`, [12, 12 + first(lib.backgrounds).length]]],
+      ['Show', show ? [`@show ${show.name} (${Object.values(show.poses)[0]?.name ?? ''}, left)`, [6, 6 + show.name.length]] : ['@show Name (Pose, left)', [6, 10]]],
+      ['Exit', [`@hide ${show?.name ?? 'Name'}`, [6, 6 + (show?.name ?? 'Name').length]]],
+      ['Sound', [`@sound ${first(lib.sounds)}`, [7, 7 + first(lib.sounds).length]]],
+      ['Pause', ['@wait 1', [6, 7]]],
+      ['Effect', ['@effect shake', [8, 13]]],
+      ['Ask', ['@ask name: What is your name?', [11, 30]]],
+      ['Variable', [`@add ${variable} 1`, [5, 5 + variable.length]]],
+      ['Jump', [`@jump ${other}`, [6, 6 + other.length]]],
+      ['Gameplay', ['@play fishing -> ', [6, 13]]],
+    ],
+  };
+}
+
+export function drawHelpers(host) {
+  const bar = $('#add'), all = items(host);
+  bar.classList.add('helpers');
+  bar.innerHTML = `<div class="line"><b>Speakers</b><div class="speakers">${all.speakers.map(([label, [text, sel]], i) => `<button class="out" data-h="s${i}">${esc(label)}</button>`).join('') || '<small>Add a character in the Library to speak.</small>'}</div></div>`
+    + `<div class="line"><b>Steps</b><div class="steps">${all.rest.map(([label], i) => `<button class="out" data-h="r${i}">${esc(label)}</button>`).join('')}</div></div>`;
+  bar.onclick = e => {
+    const b = e.target.closest('[data-h]');
+    if (!b) return;
+    const [kind, i] = [b.dataset.h[0], +b.dataset.h.slice(1)];
+    insert(host, kind === 's' ? all.speakers[i][1] : all.rest[i][1]);
+  };
+}
+
+// Inserts at the cursor, on a line of its own, then selects the part to change.
+function insert(host, [text, [from, to]]) {
+  const ta = $('#script');
+  if (!ta) return;
+  ta.focus();
+  const at = ta.selectionStart, pre = at === 0 || ta.value[at - 1] === '\n' ? '' : '\n';
+  ta.setRangeText(pre + text + '\n', at, ta.selectionEnd, 'end');
+  ta.setSelectionRange(at + pre.length + from, at + pre.length + to);
+  ta.dispatchEvent(new Event('input'));
+}
+
+// ---------- suggestions while typing ----------
+// A small list at the cursor. Enter picks only after the writer moved into the list, or just typed @ or ->.
+const COMMANDS = ['background', 'music', 'show', 'hide', 'sound', 'wait', 'effect', 'set', 'add', 'ask', 'jump', 'play', 'next'];
+const PLACES = ['left', 'center', 'right', 'off'];
+let hint = null, armed = false;
+
+// The items for the text before the cursor on this line: [items, start of what they replace, typed just now].
+function offers(host, before, story) {
+  const lib = story.library, scenes = Object.entries(story.scenes).filter(([id]) => id !== host.sceneId());
+  const names = list => Object.values(list).map(x => x.name);
+  const sceneItems = prefix => scenes.filter(([id, sc]) => (id + ' ' + sc.title).toLowerCase().includes(prefix.toLowerCase()))
+    .map(([id, sc]) => ({ label: sc.title || id, insert: id, note: id }));
+  let m = before.match(/^@(\w*)$/);
+  if (m) return [COMMANDS.filter(c => c.startsWith(m[1])).map(c => ({ label: '@' + c, insert: '@' + c + ' ', note: '' })), m[1].length + 1, before.endsWith('@')];
+  m = before.match(/(?:->\s*|^@(?:jump|next)\s+)(\w*)$/);
+  if (m) return [sceneItems(m[1]), m[1].length, /->\s*$/.test(before)];
+  m = before.match(/^(@\w+\s+)?([^():]+?)\s*\(([^()]*)$/);
+  if (m) {
+    const seg = m[3].split(',').pop().trimStart(), who = Object.entries(lib.characters).find(([, c]) => c.name === m[2]);
+    if (/^background /.test(seg)) return [Object.values(lib.backgrounds).filter(b => b.name.toLowerCase().startsWith(seg.slice(11).toLowerCase())).map(b => ({ label: b.name, insert: b.name, note: '' })), seg.slice(11).length, false];
+    if (m[3].includes(',')) return [PLACES.filter(p => p.startsWith(seg)).map(p => ({ label: p, insert: p, note: '' })), seg.length, false];
+    if (!who) return [[], 0, false];
+    return [Object.entries(who[1].poses).filter(([, p]) => p.name.toLowerCase().startsWith(seg.toLowerCase())).map(([, p]) => ({ label: p.name, insert: p.name, note: '' })), seg.length, false];
+  }
+  m = before.match(/^([^():@?#\-\\]*)$/);
+  if (m) return [names(lib.characters).filter(n => n.toLowerCase().startsWith(m[1].toLowerCase())).map(n => ({ label: n, insert: n + ': ', note: '' })), m[1].length, false];
+  return [[], 0, false];
+}
+
+function suggest(host) {
+  const ta = $('#script');
+  if (!ta || ta.selectionStart !== ta.selectionEnd) return close();
+  const at = ta.selectionStart, start = ta.value.lastIndexOf('\n', at - 1) + 1;
+  const [items, back, fresh] = offers(host, ta.value.slice(start, at), host.story());
+  if (!items.length) return close();
+  hint = { items, at: at - back, end: at, index: 0 };
+  armed = fresh;
+  showHint(host, ta);
+}
+
+function showHint(host, ta) {
+  if (!hint) return;
+  let box = $('#hint');
+  if (!box) { box = document.createElement('div'); box.id = 'hint'; box.setAttribute('role', 'listbox'); document.body.append(box); }
+  box.innerHTML = hint.items.slice(0, 8).map((it, i) => `<button role="option" aria-selected="${i === hint.index}" data-i="${i}">${esc(it.label)}${it.note ? `<small>${esc(it.note)}</small>` : ''}</button>`).join('');
+  box.onmousedown = e => e.preventDefault();
+  box.onclick = e => { const b = e.target.closest('[data-i]'); if (b) pick(host, +b.dataset.i); };
+  // The caret is moved up the list if it is too low, so the list shows below it.
+  const list = $('#list'), low = caretAt(ta).y - list.getBoundingClientRect().top;
+  if (low > list.clientHeight - 140) list.scrollTop += low - list.clientHeight * 0.4;
+  const at = caretAt(ta);
+  box.style.left = Math.min(at.x, innerWidth - 260) + 'px';
+  box.style.top = at.y + 'px';
+  box.hidden = false;
+}
+
+// Where the caret is on the screen, measured with a copy of the text box.
+function caretAt(ta) {
+  const mirror = document.createElement('div'), r = ta.getBoundingClientRect(), cs = getComputedStyle(ta);
+  for (const k of ['font', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingLeft', 'paddingRight', 'width', 'whiteSpace', 'wordBreak']) mirror.style[k] = cs[k];
+  mirror.style.cssText += ';position:fixed;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word';
+  mirror.style.left = r.left + 'px';
+  mirror.style.top = r.top + 'px';
+  mirror.textContent = ta.value.slice(0, ta.selectionStart);
+  const mark = document.createElement('span');
+  mark.textContent = '|';
+  mirror.append(mark);
+  document.body.append(mirror);
+  const x = r.left + mark.offsetLeft, y = r.top + mark.offsetTop - ta.scrollTop + parseFloat(cs.lineHeight) + 2;
+  mirror.remove();
+  return { x, y };
+}
+
+function close() {
+  hint = null;
+  armed = false;
+  $('#hint')?.remove();
+}
+
+function keys(host, e) {
+  if (!hint) return;
+  const n = hint.items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    armed = true;
+    hint.index = (hint.index + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+    return showHint(host, $('#script'));
+  }
+  if (e.key === 'Tab' || (e.key === 'Enter' && armed)) {
+    e.preventDefault();
+    return pick(host, hint.index);
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  }
+}
+
+// Replaces what was typed with the chosen item. Typing again brings the list back.
+function pick(host, i) {
+  const ta = $('#script'), it = hint.items[i];
+  ta.setRangeText(it.insert, hint.at, hint.end, 'end');
+  close();
+  typed(host, true);
+  ta.focus();
+}

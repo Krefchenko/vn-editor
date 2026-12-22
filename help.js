@@ -53,3 +53,18 @@ export const HELP = `<h2>How to write a story</h2>
 <tr><td>Cmd or Ctrl with Shift and Z</td><td>Redo</td></tr>
 <tr><td>Escape</td><td>Closes a menu or dialog, or stops the preview</td></tr>
 </table>`;
+
+// The cheat sheet for Text mode. Short, with examples.
+export const TEXT_HELP = `<h2>Writing a scene as text</h2>
+<p>Type the scene the way it plays. Each line is one text box.</p>
+<ul>
+<li>A plain line is narrator text. Lines below it, with no gap, go in the same group.</li>
+<li><b>Mia: Hello.</b> starts a line by Mia. Add a pose and place in brackets: <b>Mia (Shy, left): Hello.</b></li>
+<li>An empty line ends the group.</li>
+<li><b>@background Café</b>, <b>@show Mia (Shy, left)</b>, <b>@hide Mia</b>, <b>@sound Door bell</b>, <b>@wait 1.5</b>, <b>@effect shake</b>.</li>
+<li><b>@set points 3</b> and <b>@add points 1</b> change a variable. <b>@ask name: What’s your name?</b> asks the player.</li>
+<li><b>@jump cafe if points >= 2</b> goes to another scene. <b>@next river</b> sets where the scene ends.</li>
+<li><b>? What now?</b> starts a choice. Then <b>- Stay -> cafe</b> and <b>- Leave</b> (no target carries on below).</li>
+<li>Start a line with a backslash, <b>\\@not a command</b>, to write it as text.</li>
+</ul>
+<p>Lines that can’t be understood are kept as narrator text, and listed under the script.</p>`;

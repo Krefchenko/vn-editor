@@ -9,11 +9,13 @@ import { adjust, fitOf, fitStyle, setFit } from './fit.js';
 import * as versions from './versions.js';
 import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, EFFECTS, FORMAT } from './story.js';
 import { variableUses } from './variable-uses.js';
-import { HELP } from './help.js';
+import { HELP, TEXT_HELP } from './help.js';
 import { startSheet } from './starter.js';
 import { findAndReplace } from './replace.js';
 import { openRead } from './readthrough.js';
 import { toWebPage } from './webplayer.js';
+import { fromScript } from './script.js';
+import { drawHelpers, drawText, remember as keepText, writeSwitch } from './scriptview.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
@@ -28,6 +30,10 @@ const TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg:
 // S is the story plus where the writer is in it. Scenes and the project are replaced on
 // every change, never edited in place, so undo can simply keep the old ones.
 let S, assets = new Map(), urls = new Map(), unexported = false, unsynced = false;
+// Cards or Text for the Write view. Remembered on this device.
+let writing = localStorage.getItem('vn-write') === 'text' ? 'text' : 'cards';
+const addBar = $('#add').innerHTML;
+let barShown = false;
 let mode = 'edit', libTab = 'characters', openVar = '', past = [], future = [], lastKey = '', lastTime = 0, player = null, popped = null;
 // Where the writer last was in each scene.
 const lastAt = new Map();
@@ -70,7 +76,7 @@ function travel(from, to) {
 }
 
 let saveTimer, saving = Promise.resolve();
-const viewState = () => ({ cur: S.cur, sel: S.sel, sub: S.sub, unexported, unsynced });
+const viewState = () => ({ cur: S.cur, sel: S.sel, sub: S.sub, writing, unexported, unsynced });
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 250);
@@ -223,7 +229,7 @@ function refresh() {
   const s = scene(), now = s.steps[S.sel], found = issues(S, assets).length, look = stageAt(S.sel);
   $('#stage').innerHTML = stage(look, beatOf(look, now, S.sub));
   $('#views').innerHTML = [['edit', 'Write'], ['map', 'Map'], ['check', 'Check'], ['library', 'Library']].map(([v, t]) => `<button data-a="view" data-v="${v}" aria-pressed="${mode === v}">${t}${v === 'check' && found ? `<span class="count">${found}</span>` : ''}</button>`).join('');
-  $('#people').innerHTML = [...Object.keys(people()), ''].map(id => `<button class="cast" data-a="addGroup" data-v="${esc(id)}" aria-label="New group for ${esc(personName(id))}">${face(id)}${esc(personName(id))}</button>`).join('');
+  if ($('#people')) $('#people').innerHTML = [...Object.keys(people()), ''].map(id => `<button class="cast" data-a="addGroup" data-v="${esc(id)}" aria-label="New group for ${esc(personName(id))}">${face(id)}${esc(personName(id))}</button>`).join('');
   $('#undo').disabled = !past.length;
   $('#redo').disabled = !future.length;
   $('#where').innerHTML = `<span>Step ${Math.min(S.sel + 1, s.steps.length)} of ${s.steps.length}${now?.type === 'text' ? `, text ${S.sub + 1} of ${now.boxes.length}` : ''}</span><span>Music: ${esc(tuneName(look.music))}</span>`;
@@ -244,10 +250,17 @@ function draw() {
   $('#title').value = s.title;
   $('#app').classList.toggle('wide', mode !== 'edit');
   drawSide();
-  $('#list').innerHTML = `<div class="set"><label>Background<button class="pick" data-a="background" data-scene>${place(s.background)}<span>${esc(places()[s.background]?.name ?? 'Choose')}</span></button></label><label>Music${select('music', [['', 'Keep what’s playing'], ...tuneOptions()], s.music, 'Music', 'data-scene')}</label></div>`
+  if (mode === 'edit' && writing === 'text') {
+    drawHelpers(scriptHost);
+    barShown = true;
+    drawText(scriptHost);
+  } else {
+    if (barShown) { $('#add').innerHTML = addBar; $('#add').classList.remove('helpers'); barShown = false; }
+    $('#list').innerHTML = writeSwitch('cards') + `<div class="set"><label>Background<button class="pick" data-a="background" data-scene>${place(s.background)}<span>${esc(places()[s.background]?.name ?? 'Choose')}</span></button></label><label>Music${select('music', [['', 'Keep what’s playing'], ...tuneOptions()], s.music, 'Music', 'data-scene')}</label></div>`
     + notesBox(s)
     + s.steps.map(card).join('')
     + `<div class="end"><label>When this scene ends, go to${select('next', sceneOptions('Nowhere, unless a choice leads on'), s.next, 'Next scene')}</label><label>Scene name in Godot<input id="sid" value="${esc(S.cur)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>`;
+  }
   $('#list').scrollTop = top;
   $$('textarea').forEach(grow);
   if (mode === 'map') drawMap();
@@ -818,6 +831,7 @@ const A = {
   whereVar: e => { openVar = openVar === e.dataset.id ? '' : e.dataset.id; drawLibrary(); },
   scope: e => { mapAll = e.dataset.v === 'story'; mapZoom = 0; drawMap(); },
   zoom: e => { mapZoom = e.dataset.v === 'fit' ? 0 : Math.min(1.5, Math.max(0.2, (mapZoom || mapNow) * (e.dataset.v === 'in' ? 1.25 : 0.8))); drawMap(); },
+  writing: e => { writing = e.dataset.v; localStorage.setItem('vn-write', writing); draw(); },
   view: e => { mode = e.dataset.v; libTab = e.dataset.tab ?? libTab; draw(); $('#wide').scrollTop = 0; },
   listen: e => { const file = S.library[e.dataset.kind][e.dataset.v]?.file; if (urls.has(file)) { sample.src = urls.get(file); sample.play().catch(() => {}); } },
   drawer: () => $('#app').classList.toggle('drawer'),
@@ -1004,6 +1018,36 @@ document.addEventListener('change', async ev => {
     e.value = '';
   }
 });
+
+// The Text view (scriptview.js) reads and changes the scene through this.
+const scriptHost = {
+  story: () => S, scene, sceneId: () => S.cur,
+  change: (edit, key) => change(edit, key),
+  select: (step, box) => { S.sel = step; S.sub = box; refresh(); },
+  addSpeaker,
+  makeScene,
+  openHelp: () => modal(TEXT_HELP, [['ok', 'Done']], 'wide', () => true),
+};
+// A new character from a line the writer typed, and the text read again so that line now speaks.
+function addSpeaker(name, text) {
+  const id = slug(name, people());
+  change(s => {
+    S.library = clone(S.library);
+    S.library.characters[id] = { name, color: COLORS[Object.keys(people()).length % COLORS.length], poses: {} };
+    Object.assign(s, fromScript(text, s, S).scene);
+  }, 'speaker' + id);
+  keepText(scene(), text);
+}
+// A scene that a line goes to, made in the same chapter as the scene being written.
+function makeScene(id) {
+  if (!/^[a-z0-9_]+$/.test(id) || S.scenes[id]) return notice(`“${id}” can’t be a scene name yet. Use small letters, numbers and underscores.`);
+  const old = scene(), chapter = chapterOf(S.cur).id;
+  change(() => {
+    S.project.chapters.find(c => c.id === chapter).scenes.push(id);
+    S.scenes[id] = { id, title: '', background: old.background, music: old.music, next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] };
+  }, 'make' + id);
+  drawSide();
+}
 
 // ---------- taps and keys ----------
 document.addEventListener('click', ev => {
