@@ -220,12 +220,18 @@ function rule(prefix, r, none, lead) {
     : `<input class="w90" data-a="${prefix}Value" type="number" step="any" inputmode="decimal" value="${esc(r.value)}" aria-label="Value">`) : ''}</div>`;
 }
 
+// Each line of a scene with where it is, and in lower case, so a search can jump straight to it.
+// Scenes are replaced rather than changed in place, so each scene's lines are worked out once.
+const sceneLines = new WeakMap();
+const linesOf = s => {
+  if (!sceneLines.has(s)) sceneLines.set(s, s.steps.flatMap((x, i) => [...(x.prompt ? [[i, 0, x.prompt]] : []), ...(x.boxes ?? x.options ?? []).map((b, k) => [i, x.boxes ? k : 0, b.text])])
+    .map(l => [...l, l[2].toLowerCase()]));
+  return sceneLines.get(s);
+};
 function drawSide() {
   const find = $('#find').value.trim().toLowerCase();
-  // Each line of a scene with where it is, so a search can jump straight to it.
-  const lines = s => s.steps.flatMap((x, i) => [...(x.prompt ? [[i, 0, x.prompt]] : []), ...(x.boxes ?? x.options ?? []).map((b, k) => [i, x.boxes ? k : 0, b.text])]);
   const h = S.project.chapters.map((c, n) => {
-    const found = c.scenes.map(id => [id, find ? lines(S.scenes[id]).filter(l => l[2].toLowerCase().includes(find)) : []])
+    const found = c.scenes.map(id => [id, find ? linesOf(S.scenes[id]).filter(l => l[3].includes(find)) : []])
       .filter(([id, hits]) => !find || hits.length || sceneName(id).toLowerCase().includes(find));
     if (!found.length) return '';
     return `<div class="ch"><h2>Chapter ${n + 1}: ${esc(c.name)}</h2>${find ? '' : `<button class="ic dots" data-a="chapterMenu" data-c="${esc(c.id)}" aria-label="Options for chapter ${n + 1}">${DOTS}</button>`}</div>`

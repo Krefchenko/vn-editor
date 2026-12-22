@@ -89,7 +89,7 @@ export function groupByDay(list, now) {
 
 // ---------- keeping versions ----------
 
-let history = null, known = null, lastAt = 0, loading = null, queue = Promise.resolve(), timer = 0, source = null;
+let history = null, known = null, lastAt = 0, loading = null, queue = Promise.resolve(), timer = 0, source = null, lastSave = 0;
 // Scenes and pictures are replaced rather than changed in place (see change in app.js), so what
 // is worked out about one can be remembered for as long as the object lives.
 const memo = new WeakMap();
@@ -160,10 +160,17 @@ export function keepOrFail(story, assets, name = '') {
 export function watch(current) { source = current; }
 export function touch() {
   if (!source) return;
+  lastSave = Date.now();
   ready().then(() => {
     if (timer) return;
     const m = parseFloat(localStorage.getItem('vn-version-minutes')), gap = (m >= 0 ? m : 15) * 60000;
-    timer = setTimeout(() => { timer = 0; const { story, assets } = source(); keep(story, assets); }, Math.max(0, lastAt + gap - Date.now()));
+    // Copying the pictures takes a moment, so a version waits until the writer has paused for 2 seconds.
+    const due = () => {
+      const wait = lastSave + Math.min(gap, 2000) - Date.now();
+      if (wait > 0) return void (timer = setTimeout(due, wait));
+      timer = 0; const { story, assets } = source(); keep(story, assets);
+    };
+    timer = setTimeout(due, Math.max(0, lastAt + gap - Date.now()));
   });
 }
 
