@@ -13,6 +13,10 @@ export const MOODS = { dim: 'Dim', dark: 'Dark', cold: 'Cold', 'off-kilter': 'Of
 
 // A variable holds text when its starting value is text.
 export const isText = (variables, name) => typeof variables[name] === 'string';
+// A setting name a game can be given by name, and the Text view writes without quotes.
+export const plainSetting = name => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+// A setting's value is a number, a quoted text, or "{variable}" (which is "{}" until a variable is chosen).
+export const variableRef = value => typeof value === 'string' && /^\{[^{}]*\}$/.test(value);
 
 export const newId = prefix => prefix + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(36).padStart(2, '0')).join('');
 export const clone = o => JSON.parse(JSON.stringify(o));
@@ -110,6 +114,7 @@ export const refs = scene => cached(refCache, scene, () => {
     if (s.type === 'sound') add('sound', s.sound, i);
     if (s.type === 'set' || s.type === 'ask') add('variable', s.var, i);
     if (s.type === 'event') add('variable', s.save_as, i);
+    for (const v of Object.values(s.args ?? {})) if (typeof v === 'string') for (const m of v.matchAll(/\{(\w+)\}/g)) add('name', m[1], i);
     if (s.type === 'if') add('variable', s.if?.var, i);
     for (const o of s.options ?? []) add('variable', o.if?.var, i);
     for (const name of braced(s)) add('name', name, i);
@@ -189,6 +194,11 @@ function sceneIssues(id, scene) {
       if (s.seconds != null && s.timeout && !s.options.some(o => o.id === s.timeout)) add(i, `The time limit in step ${i + 1} runs out to an option that isn’t in that choice`);
     }
     if (s.type === 'event' && !s.name) add(i, `The gameplay in step ${i + 1} has no name`);
+    if (s.type === 'event') for (const [name, v] of Object.entries(s.args ?? {})) {
+      if (!name.trim()) add(i, `A setting in step ${i + 1} has no name`);
+      else if (!plainSetting(name)) add(i, `The setting “${name}” in step ${i + 1} has spaces or other characters. Use letters, numbers and underscores.`);
+      if (v === '{}') add(i, `The setting “${name}” in step ${i + 1} has no variable chosen`);
+    }
     if (s.type === 'if' && !s.to) add(i, `The jump in step ${i + 1} has no scene to go to`);
     if (s.type === 'sound' && !s.sound) add(i, `The sound in step ${i + 1} isn’t chosen`);
     if ((s.type === 'show' || s.type === 'hide') && !s.character) add(i, `Step ${i + 1} has no character`);

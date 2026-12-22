@@ -1,4 +1,4 @@
-import { MOODS, newId } from './story.js';
+import { MOODS, newId, plainSetting, variableRef } from './story.js';
 
 // The writing script: a whole scene as plain text, one line per text box.
 //
@@ -20,6 +20,7 @@ import { MOODS, newId } from './story.js';
 //   @show Mia (Shy, left)  @hide Mia  @sound Door bell  @wait 1.5  @effect shake
 //   @set var 3  @add var 1  @set var "text"  @ask var "default": question
 //   @jump scene  @jump scene if var >= 2  @play gameplay -> var  @next scene
+//   @play dice_roll (sides 4, name "Mia", gold {gold}) -> roll   a gameplay step: its settings in brackets, then the result variable
 //   ? Question                           then “- option -> scene if var >= 2” lines; no target carries on
 //   - Ask about the bus. -> bus_talk once  “once” after the target: the option is hidden once it has been picked
 //   ? What do you say? (5 seconds, then 2)  a time limit; “then” names the option, by its number, taken when time runs out
@@ -39,6 +40,10 @@ function label(list, id) {
 }
 
 const value = v => typeof v === 'string' ? JSON.stringify(v) : String(v);
+// A gameplay step's settings: a name as written, or quoted when it is not a plain name. A variable is written as {name}.
+const settingName = name => plainSetting(name) ? name : JSON.stringify(name);
+const settingValue = v => typeof v === 'number' ? String(v) : variableRef(v) ? v : JSON.stringify(v);
+const settingsText = args => Object.entries(args ?? {}).map(([name, v]) => `${settingName(name)} ${settingValue(v)}`).join(', ');
 const rule = r => `${r.var} ${r.op} ${value(r.value)}`;
 
 // Backslashes at the end of a line: an odd number means the box goes on to the next line.
@@ -107,7 +112,7 @@ export function toScript(scene, story) {
     if (s.type === 'effect') out.push('@effect ' + s.effect);
     if (s.type === 'set') out.push(`@${s.op === 'set' ? 'set' : 'add'} ${s.var} ${value(s.value)}`);
     if (s.type === 'ask') out.push(`@ask ${[s.var, s.default && JSON.stringify(s.default)].filter(Boolean).join(' ')}: ${s.prompt}`);
-    if (s.type === 'event') out.push(`@play ${s.name}` + (s.save_as ? ' -> ' + s.save_as : ''));
+    if (s.type === 'event') out.push(`@play ${s.name}` + (settingsText(s.args) ? ` (${settingsText(s.args)})` : '') + (s.save_as ? ' -> ' + s.save_as : ''));
   });
   if (scene.next) { gap('cmd'); out.push('@next ' + scene.next); }
   return out.length ? out.join('\n') + '\n' : '';
@@ -143,7 +148,7 @@ function find(list, text) {
 const FIELDS = {
   text: ['character', 'pose', 'position', 'background', 'music'], choice: ['prompt', 'seconds', 'timeout'], background: ['background'],
   show: ['character', 'pose', 'position'], hide: ['character'], if: ['if', 'to'], sound: ['sound'], set: ['var', 'op', 'value'],
-  ask: ['prompt', 'var', 'default'], wait: ['seconds'], effect: ['effect'], event: ['name', 'save_as'],
+  ask: ['prompt', 'var', 'default'], wait: ['seconds'], effect: ['effect'], event: ['name', 'args', 'save_as'],
 };
 const contentOf = step => JSON.stringify([step.type, ...(FIELDS[step.type] ?? []).map(k => step[k]), ...(step.boxes ?? []).map(b => b.text), ...(step.options ?? []).map(o => [o.text, o.to, o.if])]);
 
@@ -194,7 +199,7 @@ export function fromScript(text, scene, story, makeId = newId) {
     note('backgrounds', st.background); note('music', st.music); note('sounds', st.sound);
     if (['text', 'show', 'hide'].includes(st.type)) note('characters', st.character);
     if (st.type === 'text' || st.type === 'show') note('poses', st.pose);
-    for (const v of [st.var, st.save_as, st.if?.var, ...(st.options ?? []).map(o => o.if?.var)]) note('variables', v);
+    for (const v of [st.var, st.save_as, st.if?.var, ...(st.options ?? []).map(o => o.if?.var), ...Object.values(st.args ?? {}).filter(variableRef).map(v => v.slice(1, -1))]) note('variables', v);
   }
   // A variable the story does not have yet is a problem, unless the scene already uses it.
   const variable = (name, text) => {
@@ -214,6 +219,26 @@ export function fromScript(text, scene, story, makeId = newId) {
     if (s.trim() !== '' && Number.isFinite(Number(s))) return Number(s);
     problem(`“${s}” is not a number or a quoted text`);
     return s;
+  };
+  // The settings in a gameplay step's brackets. Each is a name and a value, separated by a space; a problem is reported, never guessed.
+  const settings = text => {
+    const args = {};
+    if (text === undefined) return args;
+    for (const part of text.match(/(?:"(?:[^"\\]|\\.)*"|[^,"])+/g) ?? []) {
+      const m = part.trim().match(/^("(?:[^"\\]|\\.)*"|\S+)\s+(.+)$/);
+      if (!m) { if (part.trim()) problem(`“${part.trim()}” needs a name and a value, such as sides 4`); continue; }
+      let name = m[1];
+      if (name.startsWith('"')) try { name = JSON.parse(name); } catch { problem(`“${m[1]}” is not a name the script can read`); continue; }
+      else if (!plainSetting(name)) { problem(`“${name}” is not a setting name. Use letters, numbers and underscores, or put the name in quotes.`); continue; }
+      if (name in args) { problem(`The setting “${name}” is given twice`); continue; }
+      const v = m[2].trim();
+      const ref = v.match(/^\{([^{}]*)\}$/);
+      if (ref) { variable(ref[1], false); args[name] = v; }
+      else if (v.startsWith('"')) { try { args[name] = JSON.parse(v); } catch { problem(`“${v}” is not a quoted text`); } }
+      else if (v !== '' && Number.isFinite(Number(v))) args[name] = Number(v);
+      else problem(`“${v}” is not a number, a quoted text or a {variable}`);
+    }
+    return args;
   };
   const parseRule = s => {
     const m = s.match(new RegExp(`^(\\S+) ${OP} (.+)$`));
@@ -303,8 +328,8 @@ export function fromScript(text, scene, story, makeId = newId) {
         return { type: 'if', to: sceneRef(m[1]), ...(m[2] && { if: parseRule(m[2]) }) };
       }
       case 'play': {
-        const m = text.match(/^(.*?)(?:\s*->\s+(\S+))?$/);
-        return { type: 'event', name: m[1], args: {}, save_as: variable(m[2] ?? '', false) };
+        const m = text.match(/^(.*?)(?:\s*\((.*)\))?(?:\s*->\s+(\S+))?$/);
+        return { type: 'event', name: m[1], args: settings(m[2]), save_as: variable(m[3] ?? '', false) };
       }
       case 'music': pendingMusic = text === 'none' ? 'none' : named('music', text, 'music'); return undefined;
       case 'next': result.next = sceneRef(text); return undefined;

@@ -186,6 +186,7 @@ header{padding:8px 10px;gap:4px}#title{font-size:18px;order:-1;flex-basis:calc(1
 .opt{display:flex;flex-wrap:wrap;gap:6px;margin-left:8px;padding:8px;background:var(--tint);border-radius:14px}
 .opt>input{flex:1 1 calc(100% - 50px)}.opt>select{flex:1 1 180px;width:auto}.cond{flex:2 1 260px;display:flex;gap:6px}.cond select{flex:1 1 0}.cond .w90{flex:none}
 .setup>.cond,.opt>.cond:has(input){flex:1 1 100%}
+.opt.setting>input{flex:1 1 120px}.opt.setting>select{flex:0 1 130px}.setting-hint{flex:1 1 100%;font-size:14px;color:var(--soft)}
 #add>div:last-child{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;width:100%;padding:2px}
 #pop #popfind{grid-column:1/-1;margin-bottom:4px;position:sticky;top:-8px;z-index:1}
 #pop button[hidden]{display:none}
@@ -214,3 +215,6 @@ header{padding:8px 10px;gap:4px}#title{font-size:18px;order:-1;flex-basis:calc(1
 .bar{display:grid;grid-template-columns:minmax(80px,160px) 1fr minmax(120px,auto);gap:10px;align-items:center;max-width:760px;margin-bottom:8px}
 .track{height:10px;border-radius:6px;background:var(--tint);overflow:hidden}.track i{display:block;height:100%;border-radius:6px}
 .bar small{color:var(--soft);white-space:nowrap}
+.game-settings{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 18px;margin:0;color:#fffaf8}
+.game-settings>div{display:flex;gap:6px;align-items:baseline}.game-settings dt{font-weight:500}.game-settings dd{margin:0;font-weight:700}
+.opts form.result{flex-wrap:wrap;justify-content:center;align-items:center}.opts form.result p{flex:1 0 100%}.opts form.result input{flex:0 1 160px}

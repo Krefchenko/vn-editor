@@ -37,7 +37,7 @@ function randomScene(rand, library, n) {
       case 'ask': return { ...base, prompt: nasty(rand), var: pick(rand, [...vars, '']), default: pick(rand, ['', nasty(rand)]) };
       case 'wait': return { ...base, seconds: pick(rand, [0.25, 1, 1.5, 2]) };
       case 'effect': return { ...base, effect: pick(rand, ['shake', 'flash', 'fade', '']) };
-      case 'event': return { ...base, name: pick(rand, ['fishing', 'chase', '']), args: {}, save_as: pick(rand, ['', 'v1']) };
+      case 'event': return { ...base, name: pick(rand, ['fishing', 'chase', '']), args: pick(rand, [{}, { sides: 4, speed: -2.5 }, { 'two words': 'Mia, "Ren"', gold: '{v1}' }, { hi: 'Hi {v1}', none: '{}' }]), save_as: pick(rand, ['', 'v1']) };
     }
   };
   return { id: 's1', title: pick(rand, ['', 'Café, morning', '# not a title', nasty(rand)]), background: pick(rand, ['', 'b1']), music: pick(rand, ['', 'm1', 'none']), next: pick(rand, ['', 's2']), steps: Array.from({ length: Math.floor(rand() * 12) }, (_, i) => step(i)) };
@@ -66,6 +66,32 @@ test('sample story scenes come back unchanged, ids included', async () => {
     assert.deepEqual(back.problems, [], id);
     assert.equal(toScript(back.scene, sample), text, id);
   }
+});
+
+test('gameplay settings are written in brackets, quoted where a name is not plain, and read back', () => {
+  const st = { project: { variables: { v1: 0, gold: 3 } }, library: { characters: {}, backgrounds: {}, music: {}, sounds: {} } };
+  const scene = { id: 's1', title: '', background: '', music: '', next: '', steps: [
+    { id: 'g', type: 'event', name: 'dice_roll', args: { sides: 4, name: 'Mia', 'odd name': 'x, "y"', gold: '{gold}', hi: 'Hi {v1}', none: '{}', ratio: 0.5 }, save_as: 'v1' },
+    { id: 'h', type: 'event', name: 'fishing', args: {}, save_as: '' },
+  ] };
+  const text = toScript(scene, st);
+  assert.match(text, /^@play dice_roll \(sides 4, name "Mia", "odd name" "x, \\"y\\"", gold \{gold\}, hi "Hi \{v1\}", none \{\}, ratio 0\.5\) -> v1$/m);
+  const back = fromScript(text, scene, st);
+  assert.deepEqual(back.problems, []);
+  assert.deepEqual(back.scene.steps[0].args, scene.steps[0].args);
+  assert.deepEqual(back.scene.steps[1].args, {});
+});
+
+test('a gameplay setting the Text view cannot read is reported, not guessed', () => {
+  const st = { project: { variables: { v1: 0 } }, library: { characters: {}, backgrounds: {}, music: {}, sounds: {} } };
+  const scene = { id: 's1', title: '', background: '', music: '', next: '', steps: [{ id: 'g', type: 'event', name: 'x', args: { sides: 4 }, save_as: '' }] };
+  const { problems, scene: out } = fromScript('@play x (sides 4, sides 5, bad! 2, ratio fish)', scene, st);
+  const messages = problems.map(p => p.message);
+  assert.ok(messages.some(m => m.includes('given twice')), messages.join('\n'));
+  assert.ok(messages.some(m => m.includes('“bad!”')), messages.join('\n'));
+  assert.ok(messages.some(m => m.includes('“fish”')), messages.join('\n'));
+  assert.ok(messages.some(m => m.includes('given twice')), messages.join('\n'));
+  assert.deepEqual(out.steps[0].args, { sides: 4 });
 });
 
 test('random scenes with nasty text round trip, with no problems', () => {

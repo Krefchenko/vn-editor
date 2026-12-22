@@ -256,6 +256,15 @@ test('issues flags a jump with no scene, a gameplay with no name, a sound not ch
   assert.ok(found.includes('Step 5 has no character'), found.join('\n'));
 });
 
+test('issues flags a gameplay setting with spaces in its name, no variable chosen, or an unknown variable', () => {
+  const story = smallStory();
+  story.scenes.b.steps.push({ id: 'g', type: 'event', name: 'fishing', args: { 'two words': 1, sides: '{}', hi: 'Hi {nobody}' }, save_as: '' });
+  const found = issues(story).filter(i => i.id === 'b').map(i => i.message);
+  assert.ok(found.some(m => m.includes('“two words”') && m.includes('spaces')), found.join('\n'));
+  assert.ok(found.includes('The setting “sides” in step 2 has no variable chosen'), found.join('\n'));
+  assert.ok(found.some(m => m.includes('nobody')), found.join('\n'));
+});
+
 test('issues reports a step that uses a character, variable, background or pose the library does not have', () => {
   const story = smallStory();
   story.scenes.b.steps.push(

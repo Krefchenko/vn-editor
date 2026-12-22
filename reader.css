@@ -114,3 +114,7 @@ button:disabled { opacity: .4; cursor: default; }
   .column { padding-left: 20px; padding-right: 20px; }
   .column h1 { font-size: clamp(40px, 11vw, 56px); }
 }
+.game-settings { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: 0; color: #fffaf8; }
+.game-settings > div { display: flex; gap: 6px; align-items: baseline; }
+.game-settings dt { font-weight: 500; }
+.game-settings dd { margin: 0; font-weight: 700; }

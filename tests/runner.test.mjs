@@ -378,6 +378,18 @@ test('an event step waits for Godot’s result and saves it when it has a variab
   assert.equal(r.vars.fish, 3);
 });
 
+test('a gameplay result of true or false is saved as 1 or 0, as in Godot', () => {
+  const s = story({ a: scene('a', [{ id: 'g', type: 'event', name: 'fishing', args: {}, save_as: 'fish' }, say('1', '', 'Done')]) }, { variables: { fish: 0, won: 0, lost: 0 } });
+  const r = new Runner(s);
+  r.start('a');
+  r.finishEvent(true);
+  assert.equal(r.vars.fish, 1);
+  const again = new Runner(s);
+  again.start('a');
+  again.finishEvent({ won: true, lost: false });
+  assert.deepEqual([again.vars.won, again.vars.lost], [1, 0]);
+});
+
 test('an event step with no variable to save into saves nothing', () => {
   const s = story({ a: scene('a', [{ id: 'g', type: 'event', name: 'cutscene', args: {}, save_as: '' }, say('1', '', 'Done')]) }, { variables: { fish: 0 } });
   const r = new Runner(s);

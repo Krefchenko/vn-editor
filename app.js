@@ -8,7 +8,7 @@ import * as store from './store.js';
 import { adjust, fitOf, fitStyle, setFit } from './fit.js';
 import * as versions from './versions.js';
 import * as shelf from './shelf.js';
-import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, EFFECTS, FORMAT, MOODS } from './story.js';
+import { clone, fromZip, issues, isText, links, newBox, newId, newOption, plainSetting, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, variableRef, EFFECTS, FORMAT, MOODS } from './story.js';
 import { variableUses } from './variable-uses.js';
 import { HELP, TEXT_HELP } from './help.js';
 import { startSheet } from './starter.js';
@@ -143,9 +143,16 @@ function stage(look, beat, live) {
   if (beat?.type === 'choice') h += `<div class="opts"><p>${toHtml(esc(beat.prompt))}</p>${live && beat.seconds ? `<i class="timebar"><b style="animation-duration:${beat.seconds}s"></b></i>` : ''}${beat.options.map(o => button(`data-option="${o.index}"`, esc(plain(o.text)) || '…')).join('')}</div>`;
   if (beat?.type === 'ask') h += `<div class="opts"><p>${toHtml(esc(beat.prompt))}</p>${live ? `<form data-form="ask"><input aria-label="Your answer" placeholder="${esc(beat.default)}" autocomplete="off"><button>OK</button></form>` : `<span class="field">${esc(beat.default)}</span>`}</div>`;
   if (beat?.type === 'wait' && !live) h += `<div class="opts"><p>Pause, ${beat.seconds} ${beat.seconds === 1 ? 'second' : 'seconds'}</p></div>`;
-  if (beat?.type === 'event') h += `<div class="opts"><p>Godot runs “${esc(beat.name)}” here</p>${live ? button('data-result="1"', 'Pretend the player won') + button('data-result="0"', 'Pretend the player lost') : ''}</div>`;
+  if (beat?.type === 'event') h += gameplay(beat, live);
   if (beat?.type === 'end') h += `<div class="opts"><p>End of this path</p>${button('data-p="close"', 'Back to the editor')}</div>`;
   return h;
+}
+// The gameplay panel: the game’s name, the settings it gets, and, while playing, the result the writer picks.
+function gameplay(beat, live) {
+  const list = Object.entries(beat.args ?? {});
+  const rows = list.length ? `<dl class="game-settings">${list.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(typeof v === 'number' || variableRef(v) ? v : `“${v}”`)}</dd></div>`).join('')}</dl>` : '<p class="note">It gets no settings.</p>';
+  const result = !live ? '' : `<form class="result" data-form="result">${beat.save_as ? `<p>Result, saved as ${esc(beat.save_as)}</p><input type="number" step="any" inputmode="decimal" value="1" aria-label="Result">` : '<p>The result isn’t saved.</p>'}<button class="pri">Carry on</button></form>`;
+  return `<div class="opts"><p>Godot runs “${esc(beat.name)}” here</p>${rows}${result}</div>`;
 }
 // Fills in variables from look, so the editor's preview shows their starting values.
 function beatOf(look, s, box) {
@@ -207,8 +214,23 @@ function card(s, i) {
   if (s.type === 'effect') h = row(`<b>Effect</b><div class="w170">${select('effect', [...(Object.hasOwn(EFFECTS, s.effect) ? [] : [['', 'Choose an effect']]), ...Object.entries(EFFECTS)], s.effect, 'Effect')}</div>`);
   if (s.type === 'ask') h = row('<b>Ask</b>') + area(`tx${i}-0`, 'prompt', s.prompt, 'Question, such as “What is your name?”', 'Question')
     + `<div class="row"><b>Saved as</b><div class="w170">${select('askVar', varOptions(s.var, [['', 'Choose a variable']], true), s.var, 'Variable for the answer')}</div><input class="w170" data-a="default" value="${esc(s.default)}" placeholder="If left empty" aria-label="Answer if left empty"></div>`;
-  if (s.type === 'event') h = row('<b>Run gameplay in Godot</b>') + `<div class="row setup"><input id="ev${i}" data-a="name" value="${esc(s.name)}" placeholder="fishing_minigame" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Gameplay name"><div>${select('saveAs', varOptions(s.save_as, [['', 'Don’t save the result']], false).map(([v, t]) => [v, v && v !== '+new' ? 'Save result as ' + t : t]), s.save_as, 'Save the result')}</div></div>`;
+  if (s.type === 'event') h = row('<b>Run gameplay in Godot</b>') + `<div class="row setup"><input id="ev${i}" data-a="name" value="${esc(s.name)}" placeholder="fishing_minigame" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Gameplay name"><div>${select('saveAs', varOptions(s.save_as, [['', 'Don’t save the result']], false).map(([v, t]) => [v, v && v !== '+new' ? 'Save result as ' + t : t]), s.save_as, 'Save the result')}</div></div>` + settings(s, i);
   return `<article class="step" data-i="${i}">${h}</article>`;
+}
+
+// Settings the game is given when it starts: a name, a number, text or a variable. None shows as one quiet button.
+const settingKind = v => typeof v === 'number' ? 'number' : variableRef(v) ? 'variable' : 'text';
+function settings(s, i) {
+  const list = Object.entries(s.args ?? {});
+  if (!list.length) return '<div><button class="add" data-a="addSetting">Add a setting</button></div>';
+  return '<div class="row"><b>Settings for the game</b></div>' + list.map(([name, v], n) => {
+    const kind = settingKind(v), label = `setting ${n + 1}`;
+    const value = kind === 'variable' ? select('argVar', varOptions(v.slice(1, -1), [['', 'Choose a variable']]), v.slice(1, -1), `Variable for ${label}`)
+      : kind === 'number' ? `<input type="number" step="any" inputmode="decimal" data-a="argValue" value="${v}" aria-label="Number for ${label}">`
+      : `<input data-a="argValue" value="${esc(v)}" placeholder="Text" aria-label="Text for ${label}">`;
+    const hint = name.trim() && plainSetting(name) ? '' : `<small class="setting-hint">${name.trim() ? 'Use letters, numbers and underscores, such as sides. Other names are written in quotes in the Text view.' : 'Give this setting a name.'}</small>`;
+    return `<div class="opt setting" data-n="${n}"><input id="ar${i}-${n}" data-a="argName" value="${esc(name)}" placeholder="Name, such as sides" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Name of ${label}">${select('argKind', [['number', 'Number'], ['text', 'Text'], ['variable', 'Variable']], kind, `Kind of ${label}`)}${value}<button class="ic" data-a="removeSetting" aria-label="Remove ${label}">${CROSS}</button>${hint}</div>`;
+  }).join('') + '<div><button class="add" data-a="addSetting">Add a setting</button></div>';
 }
 
 // A rule such as "mia_trust is at least 2". none labels having no rule. Text can only be "is" or "is not".
@@ -637,6 +659,7 @@ function renameBraces(x, from, to) {
   for (const b of x.boxes ?? []) b.text = put(b.text);
   for (const o of x.options ?? []) o.text = put(o.text);
   if (x.prompt !== undefined) x.prompt = put(x.prompt);
+  for (const k in x.args ?? {}) if (typeof x.args[k] === 'string') x.args[k] = put(x.args[k]);
 }
 function renameVariable(from, wanted) {
   const to = slug(wanted, {}, '');
@@ -918,6 +941,18 @@ const A = {
   },
   addOption: (e, s, i) => { change(x => x.steps[i].options.push(newOption())); $(`#op${i}-${s.options.length}`).focus(); },
   removeOption: (e, s, i) => { const n = +e.closest('.opt').dataset.n; change(x => x.steps[i].options.splice(n, 1)); },
+  addSetting: (e, s, i) => {
+    const args = s.args ?? {}, n = Object.keys(args).length;
+    let name = 'setting', k = 2;
+    while (name in args) name = `setting_${k++}`;
+    change(x => { x.steps[i].args = { ...(x.steps[i].args ?? {}), [name]: 0 }; });
+    $(`#ar${i}-${n}`)?.focus({ preventScroll: true });
+  },
+  removeSetting: (e, s, i) => {
+    const n = +e.closest('.opt').dataset.n;
+    change(x => { x.steps[i].args = Object.fromEntries(Object.entries(x.steps[i].args ?? {}).filter((_, j) => j !== n)); });
+    $(`.step[data-i="${i}"] [data-a="addSetting"]`)?.focus({ preventScroll: true });
+  },
   sceneMenu(e) {
     const ch = chapterOf(S.cur), n = ch.scenes.indexOf(S.cur), others = S.project.chapters.filter(c => c !== ch);
     pop(e, [['start', S.project.start === S.cur ? 'The story starts here' : 'Start the story here', S.project.start === S.cur],
@@ -976,6 +1011,7 @@ const typed = { // (step, value, box or option number)
   seconds: (s, v) => { s.seconds = Math.max(0.1, Number(v) || 0); },
   default: (s, v) => { s.default = v; },
   name: (s, v) => { s.name = v; },
+  argValue: (s, v, n) => { const [name, old] = Object.entries(s.args)[n]; s.args = withSetting(s.args, n, name, typeof old === 'number' ? Number(v) || 0 : v); },
 };
 const chosen = {
   op: (s, v) => { s.op = v; },
@@ -993,7 +1029,26 @@ const chosen = {
   jumpOp: (s, v) => { s.if.op = v; },
   jumpTo: (s, v) => { s.to = v; },
   sound: (s, v) => { s.sound = v; remember('sound', v); },
+  argKind: (s, v, n) => { const [name, old] = Object.entries(s.args)[n]; s.args = withSetting(s.args, n, name, kindValue(v, old)); },
+  argVar: (s, v, n) => { const [name] = Object.entries(s.args)[n]; s.args = withSetting(s.args, n, name, `{${v}}`); },
 };
+// A setting keeps its place in the list when it is renamed or changed.
+const withSetting = (args, n, name, value) => Object.fromEntries(Object.entries(args).map(([k, v], j) => j === n ? [name, value] : [k, v]));
+// A new kind starts from the old value where it can: a number stays a number, text keeps its words.
+function kindValue(kind, old) {
+  if (kind === 'number') return typeof old === 'number' ? old : 0;
+  if (kind === 'text') return variableRef(old) ? '' : String(old);
+  return `{${Object.keys(S.project.variables)[0] ?? ''}}`;
+}
+// A setting can be renamed, but not to a name another setting has, and not to nothing.
+function renameSetting(e) {
+  const i = +e.closest('.step').dataset.i, n = +e.closest('.opt').dataset.n, name = e.value;
+  const names = Object.keys(scene().steps[i].args ?? {});
+  if (name === names[n]) return;
+  if (!name.trim()) { draw(); return notice('A setting needs a name.'); }
+  if (names.includes(name)) { draw(); return notice(`There is already a setting called “${name}”.`); }
+  change(s => { const old = s.steps[i].args ?? {}; s.steps[i].args = withSetting(old, n, name, Object.values(old)[n]); });
+}
 function setRule(holder, v) {
   if (!v) delete holder.if;
   else if (holder.if?.var !== v) holder.if = textVar(v) ? { var: v, op: '==', value: '' } : { var: v, op: '>=', value: 1 };
@@ -1035,6 +1090,7 @@ document.addEventListener('input', async ev => {
 document.addEventListener('change', async ev => {
   const e = ev.target;
   if (e.dataset.lib === 'varName') return renameVariable(libSpot(e).id, e.value);
+  if (e.dataset.a === 'argName') return renameSetting(e);
   if (e.id === 'pick' && e.files.length && picking) { picking([...e.files]); picking = null; return; }
   if (e.id === 'sid') {
     const others = { ...S.scenes };

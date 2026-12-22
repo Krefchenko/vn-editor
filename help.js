@@ -31,7 +31,7 @@ export const HELP = `<h2>How to write a story</h2>
 <p>Wrap words in <code>**two stars**</code> for bold and <code>*one star*</code> for italic. A <b>Pause</b> waits a set number of seconds, then carries on. A tap carries on sooner. An <b>Effect</b> shakes or flashes the picture, or fades through black. Sounds and effects play without stopping the story.</p>
 
 <h3>Minigames</h3>
-<p>A <b>Gameplay</b> step hands over to a game made in Godot, such as <i>fishing_minigame</i>. In the preview you pretend the player won or lost. The result can be saved to a variable.</p>
+<p>A <b>Gameplay</b> step hands over to a game made in Godot, such as <i>fishing_minigame</i>. Its <b>Settings for the game</b> are names with a number, some text or a variable, and the game reads them when it starts. In the preview, a panel shows those settings and you type the result. The result can be saved to a variable.</p>
 
 <h3>Testing and the Check page</h3>
 <p><b>Play from here</b> plays the story from the selected step. <b>Check</b> lists what stops a story working: scenes nobody can reach, missing text, and missing pictures or sounds. Tap an item to go to it.</p>
@@ -67,6 +67,7 @@ export const TEXT_HELP = `<h2>Writing a scene as text</h2>
 <li><b>@background Café</b>, <b>@show Mia (Shy, left)</b>, <b>@hide Mia</b>, <b>@sound Door bell</b>, <b>@wait 1.5</b>, <b>@effect shake</b>.</li>
 <li><b>@set points 3</b> and <b>@add points 1</b> change a variable. <b>@ask name: What’s your name?</b> asks the player.</li>
 <li><b>@jump cafe if points >= 2</b> goes to another scene. <b>@next river</b> sets where the scene ends.</li>
+<li><b>@play dice_roll (sides 4, name "Mia", gold {gold}) -> roll</b> runs a gameplay step. The settings go in brackets, a variable in braces, and the result is saved in <b>roll</b>.</li>
 <li><b>? What now?</b> starts a choice. Then <b>- Stay -> cafe</b> and <b>- Leave</b> (no target carries on below).</li>
 <li><b>- Ask about the bus. -> bus_talk once</b> hides that option after the player has picked it.</li>
 <li><b>? What do you say? (5 seconds, then 2)</b> gives the choice a time limit. When it runs out, option 2 is taken. Leave out <b>then 2</b> to carry on below instead.</li>

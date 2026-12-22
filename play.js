@@ -18,8 +18,9 @@ document.addEventListener('submit', ev => {
   const form = ev.target;
   if (!open || form.closest('#play') === null) return;
   ev.preventDefault();
-  const value = form.querySelector('input').value;
+  const value = form.querySelector('input')?.value ?? '';
   if (form.dataset.form === 'ask') open.answer(value);
+  else if (form.dataset.form === 'result') open.finish(Number(value) || 0);
   else open.setVar(form.dataset.var, value);
 });
 
@@ -113,9 +114,8 @@ export class Play {
   click(ev) {
     const t = ev.target;
     if (t.id === 'hit') return this.advance();
-    const option = t.closest('[data-option]'), result = t.closest('[data-result]'), control = t.closest('[data-p]');
+    const option = t.closest('[data-option]'), control = t.closest('[data-p]');
     if (option) return this.choose(+option.dataset.option);
-    if (result) return this.finish(+result.dataset.result);
     switch (control?.dataset.p) {
       case 'close': return this.host.close();
       case 'back': return this.back();

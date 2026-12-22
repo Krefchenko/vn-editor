@@ -82,8 +82,9 @@ export class Runner {
   // A result can also be an object, which sets each of its variables.
   finishEvent(result = 0) {
     if (this.beat?.type !== 'event') return this.beat;
-    if (typeof result === 'object') Object.assign(this.vars, result);
-    else if (this.beat.save_as) this.vars[this.beat.save_as] = result;
+    const number = v => typeof v === 'boolean' ? Number(v) : v; // true and false are 1 and 0, as in Godot
+    if (typeof result === 'object') for (const name in result) this.vars[name] = number(result[name]);
+    else if (this.beat.save_as) this.vars[this.beat.save_as] = number(result);
     this.nextStep();
     return this.run();
   }

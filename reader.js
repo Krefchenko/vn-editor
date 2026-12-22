@@ -178,8 +178,8 @@ export function mountReader(root, { story, files, testers }) {
     const said = text.trim() || beat.default;
     move({ who: 'You', text: said }, () => runner.answer(text));
   }
-  function finish(won) {
-    move({ text: `${beat.name}: ${won ? 'won' : 'lost'}` }, () => runner.finishEvent(won ? 1 : 0));
+  function finish(result) {
+    move({ text: beat.save_as ? `${beat.name}: result ${result}` : `${beat.name}: done` }, () => runner.finishEvent(result));
   }
 
   // ---------- showing a beat ----------
@@ -214,8 +214,7 @@ export function mountReader(root, { story, files, testers }) {
     if (mood) parts.push(el('i', { className: `mood ${mood}` }));
     if (beat.type === 'text') parts.push(talk(beat));
     if (beat.type === 'choice') parts.push(options(el('p', {}, ...formatted(beat.prompt)), ...(beat.seconds ? [timebar(beat.seconds)] : []), ...beat.options.map(o => el('button', { textContent: plain(o.text) || '…', onclick: () => pick(o) }))));
-    if (beat.type === 'event') parts.push(options(el('p', { textContent: `A minigame goes here: ${beat.name}` }),
-      el('button', { textContent: 'Pretend I won', onclick: () => finish(true) }), el('button', { textContent: 'Pretend I lost', onclick: () => finish(false) })));
+    if (beat.type === 'event') parts.push(gameplay(beat));
     if (beat.type === 'ask') parts.push(askBox(beat));
     if (beat.type === 'end') parts.push(options(el('p', { textContent: 'The end' }), el('button', { textContent: 'Read again', onclick: () => startStory() }),
       testing && marks.length ? el('button', { textContent: `Unclear lines (${marks.length})`, onclick: () => openMarks(true) }) : null));
@@ -308,6 +307,17 @@ export function mountReader(root, { story, files, testers }) {
     } catch (err) {
       if (err.name !== 'AbortError') marksStatus.textContent = 'Could not copy. Select the list and copy it by hand.';
     }
+  }
+
+  // The gameplay panel: the game’s name, the settings it gets, and the result the writer picks.
+  function gameplay(b) {
+    const list = Object.entries(b.args ?? {});
+    const settings = list.length ? el('dl', { className: 'game-settings' }, ...list.flatMap(([k, v]) => [el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: typeof v === 'number' ? String(v) : `“${v}”` }))])) : el('p', { textContent: 'It gets no settings.' });
+    const input = b.save_as ? el('input', { type: 'number', step: 'any', inputMode: 'decimal', value: '1' }) : null;
+    input?.setAttribute('aria-label', 'Result');
+    return el('form', { className: 'opts result', onsubmit: e => { e.preventDefault(); finish(input ? Number(input.value) || 0 : 0); } },
+      el('p', { textContent: `Godot runs “${b.name}” here` }), settings,
+      el('p', { textContent: b.save_as ? `Result, saved as ${b.save_as}` : 'The result isn’t saved.' }), input, el('button', { className: 'pri', textContent: 'Carry on' }));
   }
 
   function askBox(b) {
