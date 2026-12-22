@@ -2,6 +2,7 @@ import { Runner } from './runner.js';
 import { GitHub, sync, SyncError } from './sync.js';
 import * as store from './store.js';
 import { clone, fromZip, issues, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, FORMAT } from './story.js';
+import { variableUses } from './variable-uses.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
@@ -16,7 +17,9 @@ const TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg:
 // S is the story plus where the writer is in it. Scenes and the project are replaced on
 // every change, never edited in place, so undo can simply keep the old ones.
 let S, assets = new Map(), urls = new Map(), unexported = false, unsynced = false;
-let mode = 'edit', libTab = 'characters', past = [], future = [], lastKey = '', lastTime = 0, player = null, popped = null;
+let mode = 'edit', libTab = 'characters', openVar = '', past = [], future = [], lastKey = '', lastTime = 0, player = null, popped = null;
+// Where the writer last was in each scene.
+const lastAt = new Map();
 // Recently picked characters and backgrounds come first in pickers.
 const recent = JSON.parse(localStorage.getItem('vn-recent') ?? '{}');
 
@@ -112,6 +115,7 @@ const sceneOptions = first => [['', first], ...sceneIds(S).map(id => [id, sceneN
 const tuneOptions = () => [['none', 'No music'], ...Object.keys(tunes()).map(id => [id, tuneName(id)])];
 const varOptions = (value, before = []) => [...before, ...[...new Set([...Object.keys(S.project.variables), value].filter(Boolean))].map(v => [v, v]), ['+new', 'New variable…']];
 const area = (id, a, value, hint, label) => `<textarea id="${id}" data-a="${a}" rows="1" placeholder="${hint}" aria-label="${label}">${esc(value)}</textarea>`;
+const notesBox = s => `<label class="notes"><span>Notes to self <small>Players never see these.</small></span><textarea data-a="notes" rows="1" placeholder="Ideas, reminders, what this scene needs to do" aria-label="Notes to self">${esc(s.notes)}</textarea></label>`;
 
 function card(s, i) {
   const more = `<button class="ic" data-a="stepMenu" aria-label="Step options">${DOTS}</button>`;
@@ -193,6 +197,7 @@ function draw() {
   $('#app').classList.toggle('wide', mode !== 'edit');
   drawSide();
   $('#list').innerHTML = `<div class="set"><label>Background<button class="pick" data-a="background" data-scene>${place(s.background)}<span>${esc(places()[s.background]?.name ?? 'Choose')}</span></button></label><label>Music${select('music', [['', 'Keep what’s playing'], ...tuneOptions()], s.music, 'Music', 'data-scene')}</label></div>`
+    + notesBox(s)
     + s.steps.map(card).join('')
     + `<div class="end"><label>When this scene ends, go to${select('next', sceneOptions('Nowhere, unless a choice leads on'), s.next, 'Next scene')}</label><label>Scene name in Godot<input id="sid" value="${esc(S.cur)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>`;
   $('#list').scrollTop = top;
@@ -328,13 +333,17 @@ function follow(target) {
   S.sel = i; S.sub = k;
   refresh();
 }
-function openScene(id, i = 0, k = 0) {
-  Object.assign(S, { cur: id, sel: i, sub: k });
+// Without a step, goes back to where the writer last was in that scene.
+function openScene(id, i, k = 0) {
+  lastAt.set(S.cur, [S.sel, S.sub]);
+  const [sel, sub] = i === undefined ? lastAt.get(id) ?? [0, 0] : [i, k];
+  Object.assign(S, { cur: id, sel, sub });
   mode = 'edit';
   $('#app').classList.remove('drawer');
   save(); draw();
   $('#list').scrollTop = 0;
-  if (i || k) focusBox(i, k);
+  if (i) focusBox(i, k);
+  else if (sel) $(`.step[data-i="${S.sel}"]`)?.scrollIntoView({ block: 'center' });
 }
 function addScene(chapter) {
   const old = scene(), id = slug('new scene', S.scenes);
@@ -409,10 +418,13 @@ function drawLibrary() {
     h += list('music', 'Music', 'the music') + list('sounds', 'Sounds', 'the sound') + '<p>Music loops until it changes. Sounds play once. Godot plays MP3, OGG and WAV files.</p>';
   }
   if (libTab === 'variables') {
-    h += `<p>Variables count things such as trust or money. Choices, jumps and gameplay can change them and check them.</p>${Object.entries(S.project.variables).map(([v, start]) => `<div class="ent row" data-kind="variables" data-id="${esc(v)}">${field('varName', v, 'Variable name', 'class="big" autocapitalize="off" autocorrect="off" spellcheck="false"')}<label>Starts at<input class="w90" data-lib="start" type="number" step="any" inputmode="decimal" value="${esc(start)}"></label><small>${usedText(n('variable', v))}</small><button class="ic" data-a="dropVariable" aria-label="Delete ${esc(v)}"${n('variable', v) ? ' disabled title="Still used"' : ''}>${CROSS}</button></div>`).join('')}<button class="out" data-a="addVariable">Add a variable</button>`;
+    h += `<p>Variables count things such as trust or money. Choices, jumps and gameplay can change them and check them.</p>${Object.entries(S.project.variables).map(([v, start]) => `<div class="ent row" data-kind="variables" data-id="${esc(v)}">${field('varName', v, 'Variable name', 'class="big" autocapitalize="off" autocorrect="off" spellcheck="false"')}<label>Starts at<input class="w90" data-lib="start" type="number" step="any" inputmode="decimal" value="${esc(start)}"></label>${n('variable', v) ? `<button class="tally" data-a="whereVar" data-id="${esc(v)}" aria-expanded="${openVar === v}">${usedText(n('variable', v))}</button>` : `<small>${usedText(0)}</small>`}<button class="ic" data-a="dropVariable" aria-label="Delete ${esc(v)}"${n('variable', v) ? ' disabled title="Still used"' : ''}>${CROSS}</button>${openVar === v ? usesOf(v) : ''}</div>`).join('')}<button class="out" data-a="addVariable">Add a variable</button>`;
   }
   $('#wide').innerHTML = `<div class="lib">${h}</div>`;
 }
+
+// Every step that changes or checks a variable, so a writer can find them in a long story.
+const usesOf = v => `<div class="uses">${variableUses(S, v).map(u => `<button data-a="open" data-id="${esc(u.id)}" data-i="${u.step}" data-k="${u.box}"><b>${esc(sceneName(u.id))}</b>Step ${u.step + 1}: ${u.role}</button>`).join('') || '<small>Nothing uses it yet.</small>'}</div>`;
 
 // Where a library control is: the kind ("characters"), the id and, for poses, the pose.
 function libSpot(e) {
@@ -560,7 +572,8 @@ const libActions = {
 
 // ---------- buttons ----------
 const A = {
-  open: e => openScene(e.dataset.id, +(e.dataset.i ?? 0), +(e.dataset.k ?? 0)),
+  open: e => openScene(e.dataset.id, ...(e.dataset.i ? [+e.dataset.i, +(e.dataset.k ?? 0)] : [])),
+  whereVar: e => { openVar = openVar === e.dataset.id ? '' : e.dataset.id; drawLibrary(); },
   view: e => { mode = e.dataset.v; libTab = e.dataset.tab ?? libTab; draw(); $('#wide').scrollTop = 0; },
   listen: e => { const file = S.library[e.dataset.kind][e.dataset.v]?.file; if (urls.has(file)) { sample.src = urls.get(file); sample.play().catch(() => {}); } },
   drawer: () => $('#app').classList.toggle('drawer'),
@@ -691,6 +704,7 @@ document.addEventListener('input', ev => {
   if (e.dataset.lib) return libInput(e);
   if (e.id === 'title') { change(s => { s.title = e.value; }, 'title' + S.cur); return drawSide(); }
   if (e.id === 'story') return change(() => { S.project.title = e.value; }, 'story');
+  if (a === 'notes') { change(s => { s.notes = e.value; }, 'notes' + S.cur); return grow(e); }
   const step = e.closest('.step'), i = +(step?.dataset.i ?? -1), n = +(e.closest('.opt')?.dataset.n ?? e.closest('.tb')?.dataset.k ?? 0);
   if (typed[a]) {
     if (a === 'name') e.value = e.value.toLowerCase().replace(/[^a-z0-9_]/g, '_');

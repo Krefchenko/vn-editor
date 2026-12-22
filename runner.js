@@ -58,9 +58,11 @@ export class Runner {
     return this.run();
   }
 
+  // A result can also be an object, which sets each of its variables.
   finishEvent(result = 0) {
     if (this.beat?.type !== 'event') return this.beat;
-    if (this.beat.save_as) this.vars[this.beat.save_as] = result;
+    if (typeof result === 'object') Object.assign(this.vars, result);
+    else if (this.beat.save_as) this.vars[this.beat.save_as] = result;
     this.nextStep();
     return this.run();
   }
@@ -92,6 +94,15 @@ export class Runner {
     this.sounds = [];
     this.effects = [];
     return this.run();
+  }
+
+  // Gameplay settings with the story's values in them. "{gold}" alone gives the value itself, so a number stays a number.
+  args(from) {
+    return Object.fromEntries(Object.entries(from).map(([key, value]) => {
+      if (typeof value !== 'string') return [key, value];
+      const name = value.match(/^\{(.+)\}$/)?.[1];
+      return [key, name !== undefined && Object.hasOwn(this.vars, name) ? this.vars[name] : this.fill(value)];
+    }));
   }
 
   // Puts variables into a line: "Hello, {player_name}". Unknown names are left as they are.
@@ -140,7 +151,7 @@ export class Runner {
         const options = now.options.map((o, index) => ({ index, text: this.fill(o.text), if: o.if })).filter(o => this.passes(o.if));
         if (options.length) return this.show({ type: 'choice', prompt: this.fill(now.prompt), options });
       }
-      if (now.type === 'event') return this.show({ type: 'event', name: now.name, args: now.args ?? {}, save_as: now.save_as ?? '' });
+      if (now.type === 'event') return this.show({ type: 'event', name: now.name, args: this.args(now.args ?? {}), save_as: now.save_as ?? '' });
       if (now.type === 'ask') return this.show({ type: 'ask', prompt: this.fill(now.prompt ?? ''), var: now.var ?? '', default: now.default ?? '' });
       if (now.type === 'wait') return this.show({ type: 'wait', seconds: now.seconds ?? 1 });
       if (now.type === 'set') this.vars[now.var] = now.op === 'set' ? now.value : number(this.vars[now.var]) + number(now.value);
