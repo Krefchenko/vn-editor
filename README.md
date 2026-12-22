@@ -6,7 +6,7 @@ A writing app for visual novels, made for the iPad. It runs in the browser, work
 
 Open the site in Safari, then choose Share, Add to Home Screen.
 
-Write a scene as cards or as plain text, see it beside you, and play it from any line. The guide in the app (Story options, How to write a story) explains the rest.
+Write a scene as cards or as plain text, see it beside you, and play it from any line. The guide in the app (the three dots under the scene list, How to write a story) explains the rest.
 
 ## Where stories are kept
 

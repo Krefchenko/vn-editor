@@ -218,7 +218,7 @@ async function bigStoryZip() {
 // Types in short bursts with pauses, so that a version is made between them. Returns the long tasks.
 async function typeWithPauses(page) {
   await page.evaluate(() => { window.__long = []; new PerformanceObserver(l => l.getEntries().forEach(e => window.__long.push(e.duration))).observe({ entryTypes: ['longtask'] }); });
-  const box = page.locator('#list textarea').first();
+  const box = page.locator('#list textarea:not([data-a="notes"])').first();
   await box.click();
   for (let i = 0; i < 8; i++) { await page.keyboard.type('The lamp flickers while the rain keeps falling outside. ', { delay: 30 }); await page.waitForTimeout(350); }
   await page.waitForTimeout(500);

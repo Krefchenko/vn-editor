@@ -1,9 +1,9 @@
 /* The notes from a reader window, in the editor’s colours. */
-.notes{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.notes li{display:grid;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
-.notes p{margin:0;overflow-wrap:anywhere}
-.notes small{color:var(--soft)}
-.notes .bad{color:var(--ink)}
-.notes .acts{display:flex;flex-wrap:wrap;gap:8px}
-.notes .acts button{background:var(--side)}
+.notes-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.notes-list li{display:grid;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
+.notes-list p{margin:0;overflow-wrap:anywhere}
+.notes-list small{color:var(--soft)}
+.notes-list .bad{color:var(--ink)}
+.notes-list .acts{display:flex;flex-wrap:wrap;gap:8px}
+.notes-list .acts button{background:var(--side)}
 #notes-paste{width:100%;min-height:96px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);padding:8px 10px;resize:vertical}

@@ -2,11 +2,19 @@
 export const HELP = `<h2>How to write a story</h2>
 <p>A story is a list of scenes. Each scene plays its steps in order. Everything is saved on this device as you go.</p>
 
+<h3>Several stories</h3>
+<ul>
+<li><b>My stories</b>, at the bottom of the story menu (⋯), lists every story on this device. Choose one to open it.</li>
+<li><b>New story</b>, <b>Open a zip</b> and <b>Sample story</b> are at the bottom of My stories. A zip opens as a story of its own, and the story you are working on stays as it is.</li>
+</ul>
+
 <h3>Scenes and chapters</h3>
 <ul>
-<li>Add scenes with <b>Add scene</b> under the scene list. Chapters are added from the story options (⋯) at the bottom of that list.</li>
+<li>Add scenes with <b>Add scene</b> under the scene list. Chapters are added from the story menu (⋯) at the bottom of that list.</li>
 <li>The scene options (⋯ beside the title) can start the story here or move a scene.</li>
 <li>“When this scene ends, go to” chooses the next scene. Leave it empty to end the story.</li>
+<li><b>Cards</b> and <b>Text</b>, at the top of a scene, switch between the steps as cards and the whole scene as plain text.</li>
+<li><b>Notes to self</b>, at the top of a scene, is for your own reminders. Players never see it. Tap the line to write one.</li>
 </ul>
 
 <h3>Dialogue</h3>
@@ -16,12 +24,13 @@ export const HELP = `<h2>How to write a story</h2>
 <h3>Characters, backgrounds and sound</h3>
 <ul>
 <li>Add characters, pictures and sounds in the <b>Library</b>. A character can have several poses, such as happy or upset.</li>
-<li><b>Show</b> puts a character on stage in a place: Left, Middle or Right. <b>Exit</b> takes them off. A newcomer replaces whoever stood in that place.</li>
+<li><b>Mood</b>, at the top of a scene, gives its picture one of these looks: Normal, Dim, Dark, Cold or Off-kilter.</li>
+<li><b>Show</b> puts a character on stage in a place: Left, Middle or Right. <b>Hide</b> takes them off. A newcomer replaces whoever stood in that place.</li>
 <li><b>Sound</b> plays a sound once. Music is chosen in the scene or group settings.</li>
 </ul>
 
 <h3>Choices and variables</h3>
-<p>A <b>Choice</b> asks the player something. Each option goes to a scene, or carries on below if left empty. A <b>Variable</b> step adds to a number or sets it. <b>Jump</b> goes to another scene. Options and jumps can also depend on a rule.</p>
+<p>A <b>Choice</b> asks the player something. Each option goes to a scene, or carries on below if left empty. A <b>Variable</b> step adds to a number or sets it. <b>Jump</b> goes to another scene. Options and jumps can also depend on a rule. A choice can have a <b>Time limit</b>. An option can also be offered only once.</p>
 <p><b>Example from the sample story.</b> Mia has a variable called <i>mia_trust</i>, starting at 0. In “What do you tell Mia?”, the option “I wanted to surprise you.” goes to a scene where a Variable step adds 1 to <i>mia_trust</i>. To show a later option only to a trusting Mia, choose it and set “Only if mia_trust is at least 2”.</p>
 
 <h3>Asking the player’s name</h3>
@@ -37,7 +46,7 @@ export const HELP = `<h2>How to write a story</h2>
 <p><b>Play from here</b> plays the story from the selected step. <b>Check</b> lists what stops a story working: scenes nobody can reach, missing text, and missing pictures or sounds. Tap an item to go to it.</p>
 
 <h3>Notes from a reader</h3>
-<p>Under <b>Make a copy to share</b>, choose <b>For friends to test</b>. Each line of that copy has an <b>Unclear?</b> button, so a friend can mark the lines that confuse them. They can add a reason, then share the list as a message. Paste the message into <b>Notes from a reader</b> in the story options (⋯). Each line opens at its box, and says “changed since” if it has been edited. Tap <b>Done with this one</b> when it is sorted. Choose <b>Just to read</b> for a copy without the buttons.</p>
+<p>Under <b>Make a copy to share</b>, choose <b>For friends to test</b>. Each line of that copy has an <b>Unclear?</b> button, so a friend can mark the lines that confuse them. They can add a reason, then share the list as a message. Paste the message into <b>Notes from a reader</b> in the story menu (⋯). Each line opens at its box, and says “changed since” if it has been edited. Tap <b>Done with this one</b> when it is sorted. Choose <b>Just to read</b> for a copy without the buttons.</p>
 
 <h3>Getting it into Godot</h3>
 <ul>

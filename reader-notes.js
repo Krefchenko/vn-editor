@@ -52,7 +52,7 @@ export async function openReaderNotes(deps, notice = '', paste = '') {
 <p>Paste the message a reader sent. Anything around the lines is ignored.</p>
 <label>Message<textarea id="notes-paste" rows="4">${esc(paste)}</textarea></label>
 ${notice ? `<p role="status">${esc(notice)}</p>` : ''}
-${rows.length ? `<ol class="notes">${rows.join('')}</ol>` : '<p>No lines to look at yet.</p>'}`;
+${rows.length ? `<ol class="notes-list">${rows.join('')}</ol>` : '<p>No lines to look at yet.</p>'}`;
   const pick = await modal(html, [['add', 'Add these lines', 'pri'], ['close', 'Close']], 'wide', v => {
     paste = document.querySelector('#notes-paste').value;
     return v;

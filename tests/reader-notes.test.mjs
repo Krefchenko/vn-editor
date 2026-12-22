@@ -158,7 +158,7 @@ test('a reader marks two lines in a test copy, and the editor opens each one', {
   assert.equal(await editor.locator('#pop button[data-pick="notes"]').textContent(), 'Notes from a reader (2)');
   await editor.click('#pop button[data-pick="notes"]');
   await editor.click('#dlg button[data-m="done:0"]');
-  await editor.waitForFunction(() => document.querySelector('#dlg .notes')?.children.length === 1);
+  await editor.waitForFunction(() => document.querySelector('#dlg .notes-list')?.children.length === 1);
   await editor.click('#dlg [data-m="close"]');
   await editor.waitForFunction(() => !document.querySelector('#dlg').open);
   await editor.click('button[data-a="storyMenu"]');

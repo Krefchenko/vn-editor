@@ -176,7 +176,7 @@ const varOptions = (value, before = [], only) => [...before, ...[...new Set([...
 const LIMITS = [5, 10, 15, 20, 30, 60];
 const limitOptions = s => [['', 'Off'], ...[...new Set([...LIMITS, ...(s.seconds == null ? [] : [s.seconds])])].sort((a, b) => a - b).map(sec => [String(sec), `${sec} seconds`])];
 const area = (id, a, value, hint, label) => `<textarea id="${id}" data-a="${a}" rows="1" placeholder="${hint}" aria-label="${label}">${esc(value)}</textarea>`;
-const notesBox = s => `<label class="notes"><span>Notes to self <small>Players never see these.</small></span><textarea data-a="notes" rows="1" placeholder="Ideas, reminders, what this scene needs to do" aria-label="Notes to self">${esc(s.notes)}</textarea></label>`;
+const notesBox = s => `<details class="notes"${s.notes ? ' open' : ''}><summary>Notes to self <small>Players never see these.</small></summary><textarea data-a="notes" rows="1" placeholder="Ideas, reminders, what this scene needs to do" aria-label="Notes to self">${esc(s.notes)}</textarea></details>`;
 
 function card(s, i) {
   const more = `<button class="ic" data-a="stepMenu" aria-label="Step options">${DOTS}</button>`;
@@ -431,7 +431,7 @@ function pop(from, items, cls, then, kind) {
   popped = { from, then, kind };
   p.className = cls + ' open';
   p.innerHTML = (items.length > 8 && cls !== 'menu' ? '<input id="popfind" type="search" placeholder="Search" aria-label="Search this list">' : '')
-    + items.map(([v, html, on, off]) => `<button data-pick="${esc(v)}" aria-selected="${!!on}"${off ? ' disabled' : ''}>${html}</button>`).join('');
+    + items.map(([v, html, on, off]) => v === '-' ? '<hr>' : v === '#' ? `<p class="group">${html}</p>` : `<button data-pick="${esc(v)}" aria-selected="${!!on}"${off ? ' disabled' : ''}>${html}</button>`).join('');
   const b = from.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight, below = b.bottom + 6;
   p.style.left = Math.max(8, Math.min(b.left, innerWidth - w - 8)) + 'px';
   p.style.top = (below + h < innerHeight ? below : Math.max(8, b.top - h - 6)) + 'px';
@@ -984,11 +984,11 @@ const A = {
       }
     });
   },
-  storyMenu: e => pop(e, [['shelf', 'My stories'], ['help', 'How to write a story'], ['read', 'Read it through'], ['find', 'Find and replace'], ['versions', 'Earlier versions'], ['chapter', 'Add a chapter'],
-    ['webpage', 'Make a copy to share'], ['notes', notesLabel(S.project.title || 'Untitled story')], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []),
-    ['new', 'Start a new story'], ['import', 'Open a story zip'], ['sample', 'Open the sample story']], 'menu', what => {
+  storyMenu: e => pop(e, [['#', 'This story'], ['chapter', 'Add a chapter'], ['find', 'Find and replace'], ['read', 'Read it through'], ['versions', 'Earlier versions'],
+    ['-'], ['#', 'Share and test'], ['webpage', 'Make a copy to share'], ['notes', notesLabel(S.project.title || 'Untitled story')], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []),
+    ['-'], ['#', 'All stories'], ['shelf', 'My stories'], ['-'], ['help', 'How to write a story']], 'menu', what => {
     e.focus({ preventScroll: true });
-    ({ shelf: openShelf, help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), versions: openVersions, chapter: addChapter, webpage: makeWebPage, notes: () => openReaderNotes({ story: () => S, modal, esc, openScene }), sync: () => syncSettings(), export: exportStory, new: newStory, import: () => $('#file').click(), sample: openSample })[what]();
+    ({ shelf: openShelf, help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), versions: openVersions, chapter: addChapter, webpage: makeWebPage, notes: () => openReaderNotes({ story: () => S, modal, esc, openScene }), sync: () => syncSettings(), export: exportStory })[what]();
   }),
   help: () => openHelp(),
   shelf: openShelf,
