@@ -1,9 +1,10 @@
 // The reader inside a story's web copy. It plays the way the editor's preview does.
 // webplayer.js puts this file in the copy with its imports removed, so it can only use
-// what runner.js and text.js define, and nothing else.
+// what runner.js, text.js and notes.js define, and nothing else.
 
 import { Runner } from './runner.js';
 import { plain } from './text.js';
+import { shareText } from './notes.js';
 
 const LETTER_MS = 28;
 const EFFECTS = ['shake', 'flash', 'fade'];
@@ -74,11 +75,15 @@ function typeOut(parts, host) {
   timer = setTimeout(tick, LETTER_MS);
 }
 
-export function mountReader(root, { story, files }) {
+export function mountReader(root, { story, files, testers }) {
   const { project, library } = story;
   const title = project.title || 'Untitled story';
   const key = `vn-story:${title}`;
+  const marksKey = `vn-marks:${title}`;
+  // Only a copy made for friends to test has the unclear-line marks.
+  const testing = Boolean(testers);
   let runner = null, beat = null, back = [], log = [], playing = 'none', unlocked = false, muted = false, waitTimer = 0;
+  let marks = testing ? loadMarks() : [], markButton = null;
   const tune = new Audio();
   tune.loop = true;
 
@@ -89,12 +94,13 @@ export function mountReader(root, { story, files }) {
   const firstPicture = picture(library.backgrounds[story.scenes[project.start]?.background]?.image, 'cover-art');
   const start = el('button', { textContent: 'Start', onclick: () => startStory() });
   const resume = el('button', { textContent: 'Continue', onclick: () => continueStory() });
+  const marksButton = el('button', { className: 'out', onclick: () => openMarks(true) });
   resume.hidden = !load();
   // As on the Godot title screen, the button that makes most sense is the coloured one.
   start.className = resume.hidden ? 'pri' : 'out';
   resume.className = resume.hidden ? 'out' : 'pri';
   const cover = el('section', { className: 'cover' }, firstPicture, el('div', { className: 'shade' }),
-    el('div', { className: 'column' }, el('h1', { textContent: title }), resume, start));
+    el('div', { className: 'column' }, el('h1', { textContent: title }), resume, start, marksButton));
 
   const layer = el('div', { className: 'layer' });
   const backButton = el('button', { onclick: () => goBack() }, icon('back'), el('span', { textContent: 'Back' }));
@@ -107,6 +113,13 @@ export function mountReader(root, { story, files }) {
     el('h2', { textContent: 'History' }), logEmpty, logList,
     el('button', { className: 'pri', textContent: 'Close', onclick: () => openLog(false) }));
   const stage = el('div', { className: 'stage', tabIndex: -1, hidden: true }, layer, bar, logPanel);
+  const marksList = el('ol', { className: 'marks' });
+  const marksEmpty = el('p', { textContent: 'Nothing marked yet. Tap Unclear? on a line that confused you.' });
+  const marksStatus = el('p', { role: 'status' });
+  const shareButton = el('button', { textContent: 'Share', onclick: () => shareMarks() });
+  const marksPanel = el('section', { className: 'log', hidden: true },
+    el('h2', { textContent: 'Unclear lines' }), marksEmpty, marksList, marksStatus,
+    el('div', { className: 'actions' }, shareButton, el('button', { className: 'pri', textContent: 'Close', onclick: () => openMarks(false) })));
 
   // ---------- saving ----------
   // Private browsing can refuse storage, and the story still plays without it.
@@ -198,7 +211,8 @@ export function mountReader(root, { story, files }) {
     if (beat.type === 'event') parts.push(options(el('p', { textContent: `A minigame goes here: ${beat.name}` }),
       el('button', { textContent: 'Pretend I won', onclick: () => finish(true) }), el('button', { textContent: 'Pretend I lost', onclick: () => finish(false) })));
     if (beat.type === 'ask') parts.push(askBox(beat));
-    if (beat.type === 'end') parts.push(options(el('p', { textContent: 'The end' }), el('button', { textContent: 'Read again', onclick: () => startStory() })));
+    if (beat.type === 'end') parts.push(options(el('p', { textContent: 'The end' }), el('button', { textContent: 'Read again', onclick: () => startStory() }),
+      testing && marks.length ? el('button', { textContent: `Unclear lines (${marks.length})`, onclick: () => openMarks(true) }) : null));
     layer.replaceChildren(...parts.filter(Boolean));
   }
   const options = (...kids) => el('div', { className: 'opts' }, ...kids);
@@ -211,7 +225,77 @@ export function mountReader(root, { story, files }) {
     typeOut(pieces(b.text || '…'), line);
     const tag = b.character ? el('div', { className: 'speaker' }, ...formatted(who?.name ?? b.character)) : null;
     if (tag) tag.style.background = color;
-    return el('div', { className: 'talk' }, tag, el('div', { className: 'say' }, line));
+    markButton = el('button', { className: 'mark', hidden: !testing || !b.text || !b.id, onclick: () => toggleMark() });
+    paintMark();
+    return el('div', { className: 'talk' }, el('div', { className: 'head' }, tag, markButton), el('div', { className: 'say' }, line));
+  }
+
+  // ---------- unclear lines ----------
+  // The reader marks a line that confused them. Marks stay on this device until they are shared by hand.
+  function loadMarks() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(marksKey));
+      return Array.isArray(saved) ? saved : [];
+    } catch { return []; }
+  }
+  const sceneTitle = id => story.scenes[id]?.title || 'Untitled scene';
+  const isMarked = () => marks.some(m => m.id === beat.id);
+  function paintMark() {
+    if (!markButton || beat.type !== 'text') return;
+    const on = isMarked();
+    markButton.textContent = on ? 'Marked' : 'Unclear?';
+    markButton.setAttribute('aria-pressed', String(on));
+  }
+  function toggleMark() {
+    marks = isMarked() ? marks.filter(m => m.id !== beat.id) : [...marks, markOf()];
+    commitMarks();
+  }
+  // The line as the writer wrote it, with its box id, so the editor can find it again.
+  function markOf() {
+    const raw = runner.steps()[runner.step].boxes[runner.box].text;
+    const who = beat.character ? plain(library.characters[beat.character]?.name ?? beat.character) : '';
+    return { id: beat.id, title: sceneTitle(runner.scene), speaker: who, line: plain(raw), why: '' };
+  }
+  function commitMarks() {
+    try { localStorage.setItem(marksKey, JSON.stringify(marks)); } catch {}
+    paintMark();
+    refreshMarks();
+  }
+  function refreshMarks() {
+    marksButton.hidden = !testing || !marks.length;
+    marksButton.textContent = `Unclear lines (${marks.length})`;
+  }
+  function openMarks(open) {
+    marksPanel.hidden = !open;
+    if (!open) return (stage.hidden ? start : stage).focus({ preventScroll: true });
+    marksStatus.textContent = '';
+    marksList.replaceChildren(...marks.map(m => {
+      const why = el('input', { value: m.why, placeholder: 'Say why (optional)', enterKeyHint: 'done', onchange: e => { m.why = e.target.value.trim(); commitMarks(); } });
+      why.setAttribute('aria-label', 'Why this line is unclear');
+      return el('li', {},
+        el('div', { className: 'row' }, el('span', {}, el('b', { textContent: `${m.title}: ` }), m.line), el('button', { textContent: 'Unmark', onclick: () => unmark(m) })),
+        why);
+    }));
+    marksList.hidden = !marks.length;
+    marksEmpty.hidden = marks.length > 0;
+    shareButton.hidden = !marks.length;
+    marksPanel.querySelector('.pri').focus({ preventScroll: true });
+  }
+  function unmark(m) {
+    marks = marks.filter(x => x !== m);
+    commitMarks();
+    openMarks(true);
+  }
+  // Share sheets are opened only by a tap. Without one, the text is copied for pasting.
+  async function shareMarks() {
+    const text = shareText(title, marks);
+    try {
+      if (navigator.share) return await navigator.share({ text });
+      await navigator.clipboard.writeText(text);
+      marksStatus.textContent = 'Copied. Paste it into a message.';
+    } catch (err) {
+      if (err.name !== 'AbortError') marksStatus.textContent = 'Could not copy. Select the list and copy it by hand.';
+    }
   }
 
   function askBox(b) {
@@ -267,6 +351,10 @@ export function mountReader(root, { story, files }) {
 
   // Space and Enter go on when a button isn't focused, so a focused button keeps its own key.
   document.addEventListener('keydown', e => {
+    if (!marksPanel.hidden) {
+      if (e.key === 'Escape') openMarks(false);
+      return;
+    }
     if (stage.hidden) return;
     if (!logPanel.hidden) {
       if (e.key === 'Escape') openLog(false);
@@ -294,5 +382,6 @@ export function mountReader(root, { story, files }) {
   });
   for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, unlock, { once: true });
 
-  root.replaceChildren(cover, stage);
+  root.replaceChildren(cover, stage, marksPanel);
+  refreshMarks();
 }

@@ -14,6 +14,7 @@ import { startSheet } from './starter.js';
 import { findAndReplace } from './replace.js';
 import { openRead } from './readthrough.js';
 import { toWebPage } from './webplayer.js';
+import { notesLabel, openReaderNotes } from './reader-notes.js';
 import { fromScript } from './script.js';
 import { drawHelpers, drawText, remember as keepText, syncTitle, writeSwitch } from './scriptview.js';
 
@@ -505,7 +506,7 @@ function openScene(id, i, k = 0) {
   $('#app').classList.remove('drawer');
   save(); draw();
   $('#list').scrollTop = 0;
-  if (i) focusBox(i, k);
+  if (i !== undefined) focusBox(i, k);
   else if (sel) $(`.step[data-i="${S.sel}"]`)?.scrollIntoView({ block: 'center' });
 }
 function addScene(chapter) {
@@ -937,10 +938,10 @@ const A = {
     });
   },
   storyMenu: e => pop(e, [['help', 'How to write a story'], ['read', 'Read it through'], ['find', 'Find and replace'], ['versions', 'Earlier versions'], ['chapter', 'Add a chapter'],
-    ['webpage', 'Make a copy to share'], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []),
+    ['webpage', 'Make a copy to share'], ['notes', notesLabel(S.project.title || 'Untitled story')], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []),
     ['new', 'Start a new story'], ['import', 'Open a story zip'], ['sample', 'Open the sample story']], 'menu', what => {
     e.focus({ preventScroll: true });
-    ({ help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), versions: openVersions, chapter: addChapter, webpage: makeWebPage, sync: () => syncSettings(), export: exportStory, new: newStory, import: () => $('#file').click(), sample: openSample })[what]();
+    ({ help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), versions: openVersions, chapter: addChapter, webpage: makeWebPage, notes: () => openReaderNotes({ story: () => S, modal, esc, openScene }), sync: () => syncSettings(), export: exportStory, new: newStory, import: () => $('#file').click(), sample: openSample })[what]();
   }),
   help: () => openHelp(),
   sync: () => runSync(),
@@ -1248,11 +1249,14 @@ async function exportStory() {
 }
 // One .html file that plays the story in any browser, with its pictures and sounds inside.
 async function makeWebPage() {
+  const kind = await modal(`<h2>Who is the copy for?</h2><p>A copy for friends to test has an “Unclear?” button on each line. They can mark the lines that confuse them and send the list back to you.</p>`,
+    [['testers', 'For friends to test', 'pri'], ['readers', 'Just to read']], '', v => v, null);
+  if (!kind) return;
   const bytes = [...usedFiles(S.library)].reduce((n, path) => n + (assets.get(path)?.length ?? 0), 0);
   const mb = bytes * 4 / 3 / 1e6;
   if (mb > 25 && !await sure({ title: 'Make a large copy?', text: `It will be about ${Math.round(mb)} MB, because it holds every picture and sound the story uses.`, ok: 'Make it' })) return;
   try {
-    const file = new File([await toWebPage(S, assets)], `${slug(S.project.title, {}, 'story')}.html`, { type: 'text/html' });
+    const file = new File([await toWebPage(S, assets, { testers: kind === 'testers' })], `${slug(S.project.title, {}, 'story')}.html`, { type: 'text/html' });
     if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
     else {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });

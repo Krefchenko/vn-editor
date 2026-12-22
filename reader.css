@@ -39,7 +39,11 @@ button:disabled { opacity: .4; cursor: default; }
 .stage:has(.mood.off-kilter) .back { transform: rotate(-.7deg) scale(1.05); }
 
 .talk { position: absolute; left: 3%; right: 3%; bottom: 4%; min-height: 27%; display: flex; flex-direction: column; }
+.head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
 .speaker { align-self: flex-start; margin-bottom: 6px; padding: 4px 14px; border-radius: 10px; color: #fffaf8; font-weight: 800; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+.head .speaker { margin-bottom: 0; }
+.mark { margin-left: auto; min-height: 44px; padding: 0 14px; font-size: 15px; }
+.mark[aria-pressed="true"] { background: #ffd0d8; }
 .say { flex: 1; min-height: 0; overflow: auto; background: #fffaf8f2; border-radius: 14px; padding: 2.2cqw 3cqw; font-size: clamp(18px, 4.6cqw, 26px); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------- choices, questions and the end ---------- */
@@ -63,6 +67,12 @@ button:disabled { opacity: .4; cursor: default; }
 .log p { margin: 0; color: #c9b3c8; }
 .log ol { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; }
 .log li { padding: 8px 0; border-bottom: 1px solid #fffaf81f; overflow-wrap: anywhere; }
+.marks li { display: grid; gap: 8px; }
+.marks .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.marks .row span { min-width: 0; }
+.marks input { min-height: 44px; border: 0; border-radius: 12px; padding: 0 12px; background: #fffaf8; color: #2b1830; font-size: 16px; }
+.marks button { flex: none; white-space: nowrap; }
+.log .actions { display: flex; justify-content: flex-end; gap: 10px; }
 .log b { color: #ffd0d8; }
 .log .pri { align-self: flex-end; }
 

@@ -5,7 +5,7 @@ import { usedFiles } from './story.js';
 
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml', wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg' };
 // Read from the app’s own files, so the service worker serves them offline.
-const CODE = ['runner.js', 'text.js', 'reader.js'], STYLE = 'reader.css';
+const CODE = ['runner.js', 'text.js', 'notes.js', 'reader.js'], STYLE = 'reader.css';
 
 async function read(name) {
   const res = await fetch(name);
@@ -27,8 +27,9 @@ function base64(bytes) {
 const forScript = json => json.replace(/[<>&\u2028\u2029]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 const forHtml = text => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 
-export async function toWebPage(story, assets) {
-  const [runner, text, reader, css] = await Promise.all([...CODE, STYLE].map(read));
+// testers: the copy is for friends to test, so each line can be marked as unclear.
+export async function toWebPage(story, assets, { testers = false } = {}) {
+  const [runner, text, notes, reader, css] = await Promise.all([...CODE, STYLE].map(read));
   const files = {};
   for (const path of usedFiles(story.library)) {
     const bytes = assets.get(path);
@@ -36,7 +37,7 @@ export async function toWebPage(story, assets) {
     const kind = path.split('.').pop().toLowerCase();
     files[path] = `data:${TYPES[kind] ?? 'application/octet-stream'};base64,${base64(bytes)}`;
   }
-  const data = forScript(JSON.stringify({ story: { project: story.project, library: story.library, scenes: story.scenes }, files }));
+  const data = forScript(JSON.stringify({ story: { project: story.project, library: story.library, scenes: story.scenes }, files, testers }));
   const title = forHtml(story.project.title || 'Untitled story');
   return `<!DOCTYPE html>
 <html lang="en">
@@ -55,6 +56,7 @@ ${css}
 <script type="module">
 ${inline(runner)}
 ${inline(text)}
+${inline(notes)}
 ${inline(reader)}
 mountReader(document.getElementById('reader'), JSON.parse(document.getElementById('data').textContent));
 </script>

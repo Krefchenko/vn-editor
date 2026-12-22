@@ -36,6 +36,9 @@ export const HELP = `<h2>How to write a story</h2>
 <h3>Testing and the Check page</h3>
 <p><b>Play from here</b> plays the story from the selected step. <b>Check</b> lists what stops a story working: scenes nobody can reach, missing text, and missing pictures or sounds. Tap an item to go to it.</p>
 
+<h3>Notes from a reader</h3>
+<p>Under <b>Make a copy to share</b>, choose <b>For friends to test</b>. Each line of that copy has an <b>Unclear?</b> button, so a friend can mark the lines that confuse them. They can add a reason, then share the list as a message. Paste the message into <b>Notes from a reader</b> in the story options (⋯). Each line opens at its box, and says “changed since” if it has been edited. Tap <b>Done with this one</b> when it is sorted. Choose <b>Just to read</b> for a copy without the buttons.</p>
+
 <h3>Getting it into Godot</h3>
 <ul>
 <li>Export a zip, then in Godot choose Project, Tools, <b>Import story zip</b>, and pick the file.</li>
