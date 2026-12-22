@@ -67,12 +67,17 @@ function change(edit, key = '') {
 }
 function travel(from, to) {
   if (!from.length) return;
-  const old = S;
+  const old = S, typing = !!document.activeElement?.closest('#list');
   to.push({ ...S });
   S = { ...from.pop() };
   lastKey = ''; unexported = unsynced = true;
   for (const [path, data] of Object.entries(S.replaced ?? {})) if (old.replaced?.[path] !== data) addAsset(path, data).catch(cantKeep);
   save(); draw();
+  // The boxes are drawn again, so a writer who undid with the keyboard goes back to where they were typing.
+  if (!typing) return;
+  const ta = $('#script');
+  if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
+  else focusBox(S.sel, S.sub, true);
 }
 
 let saveTimer, saving = Promise.resolve();

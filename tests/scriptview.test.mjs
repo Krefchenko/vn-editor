@@ -174,3 +174,70 @@ test('the script fits a phone and a dark screen', async () => {
     } finally { await close(); }
   }
 });
+
+test('a problem’s line is brought into view, not the end of the script', async () => {
+  const { page, errors, close } = await textEditor();
+  try {
+    const lines = Array.from({ length: 200 }, (_, i) => i === 150 ? 'Ghost: bad speaker' : `Mia (Shy, left): line ${i}`);
+    await page.evaluate(text => { const ta = document.querySelector('#script'); ta.value = text; ta.dispatchEvent(new Event('input')); }, lines.join('\n'));
+    await page.locator('#probs button').first().click();
+    const box = await page.evaluate(() => {
+      const ta = document.querySelector('#script'), at = ta.value.slice(0, ta.selectionStart).split('\n').length;
+      const top = ta.getBoundingClientRect().top + (at - 1) * parseFloat(getComputedStyle(ta).lineHeight);
+      return { at, top, list: document.querySelector('#list').getBoundingClientRect().bottom };
+    });
+    assert.equal(box.at, 151);
+    assert.ok(box.top > 0 && box.top < box.list, `line 151 at ${box.top}, list ends at ${box.list}`);
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});
+
+test('the suggestions stay on a phone screen', async () => {
+  const { page, errors, close } = await textEditor({ width: 390, height: 800 });
+  try {
+    await page.click('#script');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n@');
+    await page.waitForSelector('#hint');
+    const bottom = await page.evaluate(() => document.querySelector('#hint').getBoundingClientRect().bottom);
+    assert.ok(bottom <= 800, `the list ends at ${bottom} on an 800 pixel screen`);
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});
+
+test('the Write and Text switches and the chapter menus are at least 44 pixels high', async () => {
+  const { page, errors, close } = await textEditor({ width: 390, height: 800 });
+  try {
+    const small = await page.evaluate(() => [...document.querySelectorAll('.write-mode button, #views button, .ch .ic')]
+      .filter(b => b.offsetParent && b.getBoundingClientRect().height < 44).map(b => b.textContent.trim() || b.getAttribute('aria-label')));
+    assert.deepEqual(small, []);
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});
+
+test('undo with the keyboard keeps the writer in the box they were typing in', async () => {
+  const { page, errors, close } = await textEditor();
+  try {
+    await page.click('#script');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' typo');
+    await page.waitForTimeout(1700);
+    await page.keyboard.type('\nMia (Shy, left): more');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'script', 'the script keeps the focus after undo');
+    await page.keyboard.type('X');
+    assert.ok((await page.$eval('#script', t => t.value)).endsWith('typoX'), 'typing goes on in the script');
+    await page.click('[data-a="writing"][data-v="cards"]');
+    await page.waitForSelector('.step');
+    await page.locator('.step textarea').nth(1).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' more');
+    await page.waitForTimeout(1700);
+    await page.keyboard.type(' again');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), 'TEXTAREA', 'a text box keeps the focus after undo');
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});

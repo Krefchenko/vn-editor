@@ -108,10 +108,11 @@ function tapped(host, e) {
   const ta = $('#script');
   if (b.dataset.s === 'help') return host.openHelp();
   if (b.dataset.s === 'line') {
-    const at = lineStart(ta.value, +b.dataset.line);
-    ta.focus();
+    const at = lineStart(ta.value, +b.dataset.line), list = $('#list');
+    ta.focus({ preventScroll: true });
     ta.setSelectionRange(at, at);
-    ta.scrollTop = Math.max(0, (+b.dataset.line - 2) * 28.8);
+    // The text box grows with its text, so the list scrolls to bring the line near its top.
+    list.scrollTop += ta.getBoundingClientRect().top - list.getBoundingClientRect().top + (+b.dataset.line - 2) * parseFloat(getComputedStyle(ta).lineHeight);
     return follow(host);
   }
   if (b.dataset.s === 'addSpeaker') host.addSpeaker(b.dataset.name, ta.value);
@@ -249,10 +250,11 @@ function showHint(host, ta) {
   // The caret is moved up the list if it is too low, so the list shows below it.
   const list = $('#list'), low = caretAt(ta).y - list.getBoundingClientRect().top;
   if (low > list.clientHeight - 140) list.scrollTop += low - list.clientHeight * 0.4;
-  const at = caretAt(ta);
-  box.style.left = Math.min(at.x, innerWidth - 260) + 'px';
-  box.style.top = at.y + 'px';
   box.hidden = false;
+  const at = caretAt(ta), line = parseFloat(getComputedStyle(ta).lineHeight);
+  box.style.left = Math.min(at.x, innerWidth - 260) + 'px';
+  // Above the line when there is no room below it, so the last items are not off the screen.
+  box.style.top = (at.y + box.offsetHeight > innerHeight ? Math.max(0, at.y - line - 4 - box.offsetHeight) : at.y) + 'px';
 }
 
 // Where the caret is on the screen, measured with a copy of the text box.
