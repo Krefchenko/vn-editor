@@ -1,4 +1,5 @@
 import { Runner } from './runner.js';
+import { explore, numbers, playedIssues } from './check.js';
 import { GitHub, sync, SyncError } from './sync.js';
 import * as store from './store.js';
 import { adjust, fitOf, fitStyle, setFit } from './fit.js';
@@ -230,31 +231,103 @@ function grow(t) {
   t.style.height = t.scrollHeight + 'px';
 }
 
+// How the story plays. Found only when a Check or Map page needs it, and kept until the story changes.
+let plays = null, mapAll = false, mapZoom = 0, mapNow = 1;
+const playFresh = () => plays?.scenes === S.scenes && plays.project === S.project;
+function playedNow() {
+  if (!playFresh()) plays = { scenes: S.scenes, project: S.project, result: explore(S) };
+  return plays.result;
+}
+const colourOf = id => /^#[0-9a-f]{6}$/i.test(people()[id]?.color) ? people()[id].color : '#2440e0';
+
+// Columns are the number of steps from the start; each scene is 218 px across and 140 px down.
+// Links that skip a column or go back run along the gap under the row they leave, then up
+// the gutter beside the scene they reach, so they never cross a scene.
 function drawMap() {
-  const chapter = chapterOf(S.cur), first = chapter.scenes.includes(S.project.start) ? S.project.start : chapter.scenes[0];
-  const depth = { [first]: 0 }, queue = [first], ok = reachable(S), rows = [], at = {};
+  const chapter = chapterOf(S.cur), all = mapAll, scope = all ? sceneIds(S) : chapter.scenes;
+  const first = scope.includes(S.project.start) ? S.project.start : scope[0];
+  const ready = playFresh(), how = ready ? plays.result : null;
+  if (!ready) setTimeout(() => { if (mode === 'map') { playedNow(); drawMap(); } });
+  const depth = { [first]: 0 }, queue = [first], ok = reachable(S), rows = [], at = {}, problems = new Map();
   while (queue.length) {
     const id = queue.shift();
-    if (chapter.scenes.includes(id)) for (const to of links(S.scenes[id])) if (!(to in depth) && S.scenes[to]) { depth[to] = depth[id] + 1; queue.push(to); }
+    if (all || chapter.scenes.includes(id)) for (const to of links(S.scenes[id])) if (!(to in depth) && S.scenes[to]) { depth[to] = depth[id] + 1; queue.push(to); }
   }
   for (const id in depth) (rows[depth[id]] ??= []).push(id);
-  const tallest = Math.max(...rows.map(r => r.length)), loose = chapter.scenes.filter(id => !(id in depth));
-  rows.forEach((r, d) => r.forEach((id, n) => at[id] = [d * 218, (n + (tallest - r.length) / 2) * 140]));
-  loose.forEach((id, n) => at[id] = [n * 178, tallest * 140 + 24]);
-  const width = Math.max(rows.length * 218, loose.length * 178), height = tallest * 140 + (loose.length ? 150 : 0);
-  let lines = '';
-  for (const id in at) if (chapter.scenes.includes(id)) for (const to of links(S.scenes[id])) if (at[to]) {
-    const [x, y] = [at[id][0] + 158, at[id][1] + 58], [u, v] = [at[to][0], at[to][1] + 58];
-    lines += `<path d="M${x} ${y}C${x + 40} ${y} ${u - 40} ${v} ${u - 4} ${v}"/><circle cx="${u - 3}" cy="${v}" r="5" fill="var(--act)"/>`;
+  const loose = scope.filter(id => !(id in depth)), tallest = Math.max(1, ...rows.map(r => r.length));
+  rows.forEach((r, d) => r.forEach((id, n) => at[id] = [24 + d * 218, (n + Math.floor((tallest - r.length) / 2)) * 140]));
+  loose.forEach((id, n) => at[id] = [24 + n * 178, tallest * 140]);
+  const right = Math.max(...Object.values(at).map(p => p[0])) + 182, bottom = Math.max(...Object.values(at).map(p => p[1])) + 156;
+  const zoom = mapZoom || Math.max(0.2, Math.min(1, ($('#wide').clientWidth - 48) / right, ($('#wide').clientHeight - 200) / bottom));
+  mapNow = zoom;
+  for (const f of [...issues(S, assets), ...(how ? playedIssues(S, how) : [])]) if (f.id) problems.set(f.id, (problems.get(f.id) ?? 0) + 1);
+  const ends = new Set(how?.endings.map(e => e.scene));
+
+  let lines = '', lanes = 0;
+  const drawn = new Set();
+  for (const id in at) if (scope.includes(id)) for (const to of links(S.scenes[id])) if (at[to] && !drawn.has(id + '>' + to)) {
+    drawn.add(id + '>' + to);
+    const [sx, sy] = at[id], [tx, ty] = at[to];
+    const next = id in depth && to in depth && depth[to] === depth[id] + 1;
+    const route = next
+      ? `M${sx + 158} ${sy + 58}C${sx + 200} ${sy + 58} ${tx - 40} ${ty + 58} ${tx} ${ty + 58}`
+      : `M${sx + 79} ${sy + 116}V${sy + 120 + (lanes++ % 4) * 5}H${tx - 10}V${ty + 58}H${tx}`;
+    lines += `<path d="${route}" marker-end="url(#arrow)"/>`;
   }
-  $('#wide').innerHTML = `<h2>${esc(chapter.name)}</h2><p>Tap a scene to open it.${loose.length ? ' Scenes along the bottom aren’t connected to the rest of this chapter.' : ''}</p><div class="map" style="width:${width}px;height:${height}px"><svg width="${width}" height="${height}" aria-hidden="true">${lines}</svg>${Object.keys(at).map(id => `<button class="node${chapter.scenes.includes(id) ? ok.has(id) ? '' : ' lost' : ' far'}" data-a="open" data-id="${esc(id)}" aria-current="${id === S.cur}" style="left:${at[id][0]}px;top:${at[id][1]}px">${place(S.scenes[id].background)}<span>${esc(sceneName(id))}</span></button>`).join('')}</div>`;
+  const nodes = Object.keys(at).map(id => {
+    const tags = (id === S.project.start ? '<b class="tag">Start</b>' : '') + (ends.has(id) ? '<b class="tag end">End</b>' : '');
+    const flag = problems.get(id) ? `<b class="flag" title="Things to fix here">${problems.get(id)}</b>` : '';
+    return `<button class="node${scope.includes(id) ? ok.has(id) ? '' : ' lost' : ' far'}" data-a="open" data-id="${esc(id)}" aria-current="${id === S.cur}" style="left:${at[id][0]}px;top:${at[id][1]}px">${place(S.scenes[id].background)}<span>${esc(sceneName(id))}</span><span class="tags">${tags}</span>${flag}</button>`;
+  }).join('');
+
+  $('#wide').innerHTML = `<h2>${all ? 'Whole story' : esc(chapter.name)}</h2><p>Tap a scene to open it.${loose.length ? (all ? ' Scenes along the bottom can’t be reached from the start.' : ' Scenes along the bottom aren’t connected to the rest of this chapter.') : ''}</p>`
+    + `<div class="mapbar"><div class="seg" role="group" aria-label="Scenes shown"><button data-a="scope" data-v="chapter" aria-pressed="${!all}">This chapter</button><button data-a="scope" data-v="story" aria-pressed="${all}">Whole story</button></div>`
+    + `<div class="seg" role="group" aria-label="Zoom"><button data-a="zoom" data-v="out" aria-label="Zoom out">−</button><button data-a="zoom" data-v="fit">Fit</button><button data-a="zoom" data-v="in" aria-label="Zoom in">+</button></div></div>`
+    + `<div class="mapbox" style="width:${right * zoom}px;height:${bottom * zoom}px"><div class="map" style="width:${right}px;height:${bottom}px;transform:scale(${zoom})"><svg width="${right}" height="${bottom}" aria-hidden="true"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 10 5 0 10z" style="fill:var(--act);stroke:none"/></marker></defs>${lines}</svg>${nodes}</div></div>`;
+  $('.mapbox').addEventListener('pointerdown', panMap);
 }
+// Dragging on empty space moves the map. Scenes are left alone, so a tap still opens them.
+function panMap(e) {
+  if (e.button || e.target.closest('button')) return;
+  const wide = $('#wide'), x = e.clientX, y = e.clientY, left = wide.scrollLeft, top = wide.scrollTop;
+  const move = m => { wide.scrollLeft = left - (m.clientX - x); wide.scrollTop = top - (m.clientY - y); };
+  const stop = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', stop);
+    removeEventListener('pointercancel', stop);
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+}
+
+// A long way to an ending keeps its first and last three choices, with a count in between.
+const shortPath = path => path.length > 6 ? [...path.slice(0, 3), `… ${path.length - 6} more`, ...path.slice(-3)].join(' › ') : path.join(' › ');
+
 function drawCheck() {
-  const found = issues(S, assets);
-  $('#wide').innerHTML = `<h2>${found.length ? `${found.length} ${found.length === 1 ? 'thing' : 'things'} to fix` : 'Everything connects'}</h2><p>${found.length ? 'Tap one to go straight to it.' : 'Every scene can be reached, no text is missing, and every picture and sound is there.'}</p>`
-    + found.map(f => f.lib
-      ? `<button class="issue" data-a="view" data-v="library" data-tab="${f.lib}"><i class="bgth blank"></i><span><b>Library</b>${esc(f.message)}</span></button>`
-      : `<button class="issue" data-a="open" data-id="${esc(f.id)}" data-i="${f.step}" data-k="${f.box}">${place(S.scenes[f.id].background)}<span><b>${esc(sceneName(f.id))}</b>${esc(f.message)}</span></button>`).join('');
+  const fix = issues(S, assets), ready = playFresh(), how = ready ? plays.result : null;
+  if (!ready) setTimeout(() => { if (mode === 'check') { playedNow(); drawCheck(); } });
+  const problems = how ? playedIssues(S, how) : [], total = fix.length + problems.length;
+  const n = numbers(S, how ?? { endings: [], reading: null }), plus = how && !how.complete ? '+' : '';
+  const jump = f => f.lib
+    ? `<button class="issue" data-a="view" data-v="library" data-tab="${f.lib}"><i class="bgth blank"></i><span><b>Library</b>${esc(f.message)}</span></button>`
+    : `<button class="issue" data-a="open" data-id="${esc(f.id)}" data-i="${f.step}" data-k="${f.box}">${place(S.scenes[f.id].background)}<span><b>${esc(sceneName(f.id))}</b>${esc(f.message)}</span></button>`;
+  const heading = total ? `${total} ${total === 1 ? 'thing' : 'things'} to fix` : !how ? 'Checking the story' : how.complete ? 'Everything connects' : 'Nothing wrong found yet';
+  const sub = total ? 'Tap one to go straight to it.' : !how ? 'Checking how the story plays…' : how.complete ? 'Every scene can be reached, no text is missing, and every picture and sound is there.' : 'Nothing wrong was found in the routes that were checked.';
+  const most = Math.max(1, ...n.perCharacter.map(c => c[1]));
+  const minutes = !how ? '…' : n.minutes ? (n.minutes[0] === n.minutes[1] ? `${n.minutes[0]}` : `${n.minutes[0]}–${n.minutes[1]}`) : 'Unknown';
+  $('#wide').innerHTML = `<h2>${heading}</h2><p>${sub}</p>`
+    + '<h3>What to fix</h3>' + (fix.length ? fix.map(jump).join('') : '<p>Nothing to fix.</p>')
+    + '<h3>When played</h3>' + (!how ? '<p>Checking the routes…</p>' : (problems.length ? problems.map(jump).join('') : `<p>${how.complete ? 'Every scene and option can be reached.' : 'Nothing found in the routes that were checked.'}</p>`))
+    + (how && !how.complete ? '<p>The check stopped early, so some routes weren’t tried.</p>' : '')
+    + '<h3>Endings</h3>' + (!how ? '<p>Checking the routes…</p>' : how.endings.length
+      ? how.endings.map(e => `<button class="issue" data-a="open" data-id="${esc(e.scene)}">${place(S.scenes[e.scene].background)}<span><b>${esc(sceneName(e.scene))}</b>${esc(shortPath(e.path) || 'Starts here')}</span></button>`).join('')
+      : '<p>No play reaches an ending.</p>')
+    + '<h3>Your story in numbers</h3>'
+    + `<div class="stats"><div><b>${n.words.toLocaleString('en-GB')}</b><small>words</small></div><div><b>${n.scenes}</b><small>scenes</small></div><div><b>${n.choices}</b><small>choices</small></div><div><b>${how ? n.endings + plus : '…'}</b><small>endings</small></div><div><b>${minutes}</b><small>minutes to read</small></div></div>`
+    + '<h3>Lines per character</h3>' + (n.perCharacter.length
+      ? n.perCharacter.map(([id, lines, words]) => `<div class="bar"><span>${esc(personName(id))}</span><span class="track"><i style="width:${lines / most * 100}%;background:${colourOf(id)}"></i></span><small>${lines} ${lines === 1 ? 'line' : 'lines'}, ${words.toLocaleString('en-GB')} words</small></div>`).join('')
+      : '<p>No one speaks in this story yet.</p>');
 }
 
 // ---------- pop-up menus ----------
@@ -667,6 +740,8 @@ function fitStep(b) {
 const A = {
   open: e => openScene(e.dataset.id, ...(e.dataset.i ? [+e.dataset.i, +(e.dataset.k ?? 0)] : [])),
   whereVar: e => { openVar = openVar === e.dataset.id ? '' : e.dataset.id; drawLibrary(); },
+  scope: e => { mapAll = e.dataset.v === 'story'; mapZoom = 0; drawMap(); },
+  zoom: e => { mapZoom = e.dataset.v === 'fit' ? 0 : Math.min(1.5, Math.max(0.2, (mapZoom || mapNow) * (e.dataset.v === 'in' ? 1.25 : 0.8))); drawMap(); },
   view: e => { mode = e.dataset.v; libTab = e.dataset.tab ?? libTab; draw(); $('#wide').scrollTop = 0; },
   listen: e => { const file = S.library[e.dataset.kind][e.dataset.v]?.file; if (urls.has(file)) { sample.src = urls.get(file); sample.play().catch(() => {}); } },
   drawer: () => $('#app').classList.toggle('drawer'),
