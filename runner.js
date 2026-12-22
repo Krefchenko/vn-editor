@@ -24,10 +24,10 @@ export class Runner {
     return this.run();
   }
 
-  // Sets the stage as it is once the given step has happened.
+  // Sets the stage and the variables as they are once the given step has happened.
   lookAt(id, step) {
     this.enter(id);
-    for (const now of this.steps().slice(0, step + 1)) this.apply(now);
+    for (const now of this.steps().slice(0, step + 1)) now.type === 'set' ? this.assign(now) : this.apply(now);
     return this;
   }
 
@@ -107,9 +107,7 @@ export class Runner {
 
   // Puts variables into a line: "Hello, {player_name}". Unknown names are left as they are.
   fill(text) {
-    if (!text.includes('{')) return text;
-    for (const name in this.vars) text = text.replaceAll(`{${name}}`, () => shown(this.vars[name]));
-    return text;
+    return text.replace(/\{([^{}]+)\}/g, (all, name) => Object.hasOwn(this.vars, name) ? shown(this.vars[name]) : all);
   }
 
   enter(id) {
@@ -154,7 +152,7 @@ export class Runner {
       if (now.type === 'event') return this.show({ type: 'event', name: now.name, args: this.args(now.args ?? {}), save_as: now.save_as ?? '' });
       if (now.type === 'ask') return this.show({ type: 'ask', prompt: this.fill(now.prompt ?? ''), var: now.var ?? '', default: now.default ?? '' });
       if (now.type === 'wait') return this.show({ type: 'wait', seconds: now.seconds ?? 1 });
-      if (now.type === 'set') this.vars[now.var] = now.op === 'set' ? now.value : number(this.vars[now.var]) + number(now.value);
+      if (now.type === 'set') this.assign(now);
       this.nextStep();
     }
     return this.show({ type: 'end' });
@@ -179,6 +177,10 @@ export class Runner {
     for (const id in this.cast) if (this.cast[id].position === now.position) delete this.cast[id];
     delete this.cast[now.character];
     if (now.position !== 'off') this.cast[now.character] = { pose: now.pose, position: now.position };
+  }
+
+  assign({ var: name, op, value }) {
+    this.vars[name] = op === 'set' ? value : number(this.vars[name]) + number(value);
   }
 
   setLook(from) {

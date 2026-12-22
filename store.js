@@ -42,6 +42,14 @@ export async function load() {
   return { story: { project, library, scenes }, assets: new Map(paths.map((p, i) => [p, data[i]])), view: view ?? {} };
 }
 
+// What has changed since the last save, or null if nothing has.
+export function unsaved(story) {
+  const rest = { scenes: {}, gone: Object.keys(saved.scenes).filter(id => !story.scenes[id]) };
+  for (const part of ['project', 'library']) if (story[part] !== saved[part]) rest[part] = story[part];
+  for (const id in story.scenes) if (story.scenes[id] !== saved.scenes[id]) rest.scenes[id] = story.scenes[id];
+  return rest.project || rest.library || rest.gone.length || Object.keys(rest.scenes).length ? rest : null;
+}
+
 // Writes only what changed since the last save.
 export async function save(story, view) {
   const tx = db.transaction(['story', 'scenes'], 'readwrite'), base = tx.objectStore('story'), scenes = tx.objectStore('scenes');

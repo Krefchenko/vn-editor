@@ -7,15 +7,38 @@ import { plain } from './text.js';
 
 const LETTER_MS = 28;
 const EFFECTS = ['shake', 'flash', 'fade'];
+const ICONS = {
+  back: 'M15 6l-6 6 6 6',
+  history: 'M4 6h16M4 12h16M4 18h10',
+  sound: 'M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6',
+  mute: 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6',
+};
+// Same rule as fitStyle in fit.js: the feet stay on one line, and scaling grows up from there.
+const fitStyle = pose => {
+  const size = Number.isFinite(pose?.fit?.size) ? pose.fit.size : 1;
+  const lift = Number.isFinite(pose?.fit?.lift) ? pose.fit.lift : 0;
+  return `translateY(${-lift}%) scale(${size})`;
+};
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const el = (tag, props = {}, ...kids) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...kids.filter(Boolean));
   return node;
 };
+// The drawings are fixed in this file, never story text.
+const icon = name => el('span', { className: 'icon', innerHTML: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>` });
 
-// Writers can use **bold** and *italic*. Each piece keeps its own style, so it can be typed out.
-const pieces = text => text.split(/\*\*(\S(?:.*?\S)?)\*\*/).flatMap((part, n) => part.split(/\*(\S(?:.*?\S)?)\*/).flatMap((soft, k) => soft ? [{ t: soft, b: n % 2 === 1, i: k % 2 === 1 }] : []));
+// Writers can use ***both***, **bold** and *italic*. Each piece keeps its style, so it can be typed out.
+const STYLES = [
+  [/\*\*\*(\S(?:.*?\S)?)\*\*\*/, { b: true, i: true }],
+  [/\*\*(\S(?:.*?\S)?)\*\*/, { b: true }],
+  [/\*(\S(?:.*?\S)?)\*/, { i: true }],
+];
+const pieces = (text, rules = STYLES, style = {}) => {
+  if (!rules.length) return text ? [{ t: text, ...style }] : [];
+  const [rule, add] = rules[0];
+  return text.split(rule).flatMap((part, n) => pieces(part, rules.slice(1), n % 2 ? { ...style, ...add } : style));
+};
 const piece = ({ t, b, i }) => {
   let node = document.createTextNode(t);
   if (i) node = el('em', {}, node);
@@ -63,21 +86,27 @@ export function mountReader(root, { story, files }) {
   const speaker = id => plain(library.characters[id]?.name ?? id);
 
   // ---------- the parts of the page ----------
-  const start = el('button', { className: 'pri', textContent: 'Start', onclick: () => startStory() });
-  const resume = el('button', { className: 'out', textContent: 'Continue', onclick: () => continueStory() });
-  const cover = el('section', { className: 'cover' }, el('h1', { textContent: title }), start, resume);
+  const firstPicture = picture(library.backgrounds[story.scenes[project.start]?.background]?.image, 'cover-art');
+  const start = el('button', { textContent: 'Start', onclick: () => startStory() });
+  const resume = el('button', { textContent: 'Continue', onclick: () => continueStory() });
+  resume.hidden = !load();
+  // As on the Godot title screen, the button that makes most sense is the coloured one.
+  start.className = resume.hidden ? 'pri' : 'out';
+  resume.className = resume.hidden ? 'out' : 'pri';
+  const cover = el('section', { className: 'cover' }, firstPicture, el('div', { className: 'shade' }),
+    el('div', { className: 'column' }, el('h1', { textContent: title }), resume, start));
+
   const layer = el('div', { className: 'layer' });
-  const backButton = el('button', { textContent: 'Back', onclick: () => goBack() });
-  const logButton = el('button', { textContent: 'History', onclick: () => openLog(true) });
-  const soundButton = el('button', { textContent: 'Mute', onclick: () => toggleSound() });
-  const bar = el('div', { className: 'bar' }, backButton, logButton, soundButton);
+  const backButton = el('button', { onclick: () => goBack() }, icon('back'), el('span', { textContent: 'Back' }));
+  const logButton = el('button', { onclick: () => openLog(true) }, icon('history'), el('span', { textContent: 'History' }));
+  const soundButton = el('button', { onclick: () => toggleSound() }, icon('sound'), el('span', { textContent: 'Mute' }));
+  const bar = el('div', { className: 'bar' }, el('div', { className: 'group' }, backButton), el('div', { className: 'group' }, logButton, soundButton));
   const logList = el('ol');
   const logEmpty = el('p', { textContent: 'Nothing yet.' });
   const logPanel = el('section', { className: 'log', hidden: true },
     el('h2', { textContent: 'History' }), logEmpty, logList,
     el('button', { className: 'pri', textContent: 'Close', onclick: () => openLog(false) }));
   const stage = el('div', { className: 'stage', tabIndex: -1, hidden: true }, layer, bar, logPanel);
-  resume.hidden = !load();
 
   // ---------- saving ----------
   // Private browsing can refuse storage, and the story still plays without it.
@@ -157,9 +186,12 @@ export function mountReader(root, { story, files }) {
     const parts = [picture(library.backgrounds[runner.background]?.image, 'back')];
     for (const [id, at] of Object.entries(runner.cast)) {
       const dim = beat.character && beat.character !== id ? ' dim' : '';
-      parts.push(el('div', { className: `who ${at.position}${dim}` }, picture(library.characters[id]?.poses?.[at.pose]?.image, '')));
+      const pose = library.characters[id]?.poses?.[at.pose];
+      const who = el('div', { className: `who ${at.position}${dim}` }, picture(pose?.image, ''));
+      who.style.transform = fitStyle(pose);
+      parts.push(who);
     }
-    if (beat.type === 'text') parts.push(sayBox(beat));
+    if (beat.type === 'text') parts.push(talk(beat));
     if (beat.type === 'choice') parts.push(options(el('p', {}, ...formatted(beat.prompt)), ...beat.options.map(o => el('button', { textContent: plain(o.text) || '…', onclick: () => pick(o) }))));
     if (beat.type === 'event') parts.push(options(el('p', { textContent: `A minigame goes here: ${beat.name}` }),
       el('button', { textContent: 'Pretend I won', onclick: () => finish(true) }), el('button', { textContent: 'Pretend I lost', onclick: () => finish(false) })));
@@ -169,14 +201,15 @@ export function mountReader(root, { story, files }) {
   }
   const options = (...kids) => el('div', { className: 'opts' }, ...kids);
 
-  function sayBox(b) {
+  // The name tag sits above the text box, so it is never cut off by the box.
+  function talk(b) {
     const who = library.characters[b.character];
     const color = /^#[0-9a-f]{6}$/i.test(who?.color ?? '') ? who.color : '#2440e0';
-    const name = el('b', {}, ...formatted(who?.name ?? b.character));
-    name.style.background = color;
     const line = el('span');
     typeOut(pieces(b.text || '…'), line);
-    return el('div', { className: 'say' }, b.character ? name : null, line);
+    const tag = b.character ? el('div', { className: 'speaker' }, ...formatted(who?.name ?? b.character)) : null;
+    if (tag) tag.style.background = color;
+    return el('div', { className: 'talk' }, tag, el('div', { className: 'say' }, line));
   }
 
   function askBox(b) {
@@ -209,7 +242,8 @@ export function mountReader(root, { story, files }) {
   function toggleSound() {
     muted = !muted;
     tune.muted = muted;
-    soundButton.textContent = muted ? 'Unmute' : 'Mute';
+    soundButton.lastChild.textContent = muted ? 'Unmute' : 'Mute';
+    soundButton.setAttribute('aria-pressed', String(muted));
   }
 
   function effect(name) {

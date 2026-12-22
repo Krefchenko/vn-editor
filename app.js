@@ -60,10 +60,11 @@ function change(edit, key = '') {
 }
 function travel(from, to) {
   if (!from.length) return;
+  const old = S;
   to.push({ ...S });
   S = { ...from.pop() };
   lastKey = ''; unexported = unsynced = true;
-  redrawMade();
+  for (const [path, data] of Object.entries(S.replaced ?? {})) if (old.replaced?.[path] !== data) addAsset(path, data).catch(cantKeep);
   save(); draw();
 }
 
@@ -75,8 +76,22 @@ function save() {
 }
 function saveNow() {
   clearTimeout(saveTimer);
-  saving = saving.then(() => store.save(S, viewState())).then(() => notice(''), e => notice(`Your latest changes aren’t saved on this device (${e.message}). Export a copy now.`));
+  saving = saving.then(() => store.save(S, viewState())).then(() => { notice(''); remainder(null); }, e => notice(`Your latest changes aren’t saved on this device (${e.message}). Export a copy now.`));
   return saving;
+}
+// The database can't finish a save while the page is closing, so the last edits are put aside
+// here, and picked up when the editor opens again.
+function remainder(rest) {
+  try { rest ? localStorage.setItem('vn-unsaved', JSON.stringify(rest)) : localStorage.removeItem('vn-unsaved'); } catch { /* no room: the save itself usually still finishes */ }
+}
+function pickUp(story) {
+  try {
+    const rest = JSON.parse(localStorage.getItem('vn-unsaved'));
+    if (!rest) return;
+    for (const part of ['project', 'library']) if (rest[part]) story[part] = rest[part];
+    Object.assign(story.scenes, rest.scenes);
+    for (const id of rest.gone) delete story.scenes[id];
+  } catch { /* nothing usable was put aside */ }
 }
 function notice(text) {
   $('#notice').textContent = text;
@@ -619,20 +634,20 @@ function changeKind(name, kind) {
 
 // Made pictures are drawn from their look, so each one can be drawn again. Only pictures still at the made path are redrawn.
 function madePictures(kind, id, item) {
-  if (kind === 'characters') return Object.entries(item.poses ?? {}).filter(([p, pose]) => pose.image === `art/characters/${id}/${p}.svg`).map(([p, pose]) => [pose.image, character(item.look, p)]);
-  return item.image === `art/backgrounds/${id}.svg` ? [[item.image, background(item.look.kind, item.look.time, item.look.palette)]] : [];
+  const bytes = text => new TextEncoder().encode(text);
+  if (kind === 'characters') return Object.entries(item.poses ?? {}).filter(([p, pose]) => pose.image === `art/characters/${id}/${p}.svg`).map(([p, pose]) => [pose.image, bytes(character(item.look, p))]);
+  return item.image === `art/backgrounds/${id}.svg` ? [[item.image, bytes(background(item.look.kind, item.look.time, item.look.palette))]] : [];
 }
-async function keepFiles(files) {
-  try { for (const [path, text] of files) await addAsset(path, new TextEncoder().encode(text)); return true; } catch (err) { notice(`The pictures couldn’t be saved on this device (${err.message}).`); return false; }
-}
-// Undo and redo can bring back an older look, so the pictures are brought back to match it.
-function redrawMade() {
-  for (const kind of ['characters', 'backgrounds']) for (const [id, item] of Object.entries(S.library[kind])) {
-    if (!item.look) continue;
-    for (const [path, text] of madePictures(kind, id, item)) {
-      if (!assets.has(path) || new TextDecoder().decode(assets.get(path)) !== text) addAsset(path, new TextEncoder().encode(text)).catch(err => notice(`The pictures couldn’t be saved on this device (${err.message}).`));
-    }
-  }
+const cantKeep = err => notice(`The files couldn’t be saved on this device (${err.message}).`);
+// Saves files ([path, bytes]) and puts them in the library as one change. S.replaced holds the
+// bytes of files that were replaced since the editor opened, so undo brings the old ones back.
+async function keepFiles(files, edit) {
+  const before = { ...S.replaced };
+  for (const [path] of files) if (assets.has(path)) before[path] ??= assets.get(path);
+  try { for (const [path, data] of files) await addAsset(path, data); } catch (err) { return cantKeep(err); }
+  S = { ...S, replaced: before };
+  change(() => { S.replaced = { ...before, ...Object.fromEntries(files) }; S.library = clone(S.library); edit(S.library); });
+  notice('');
 }
 
 // Files from the iPad: Photos, Files or the camera.
@@ -695,9 +710,7 @@ async function takeFiles(files, { kind, id, pose, replace }) {
       writes.push([path, data]);
     }
   }
-  try { for (const [path, data] of writes) await addAsset(path, data); } catch (err) { return notice(`The files couldn’t be saved on this device (${err.message}).`); }
-  change(() => { S.library = lib; });
-  notice('');
+  await keepFiles(writes, into => Object.assign(into, lib));
 }
 const libActions = {
   async addCharacter() {
@@ -738,24 +751,21 @@ const libActions = {
     if (!made) return;
     const id = slug(made.name, people(), 'character');
     const next = { name: made.name, color: COLORS[Object.keys(people()).length % COLORS.length], look: made.look, poses: Object.fromEntries(POSES.map(([p, name]) => [p, { name, image: `art/characters/${id}/${p}.svg` }])) };
-    if (!await keepFiles(madePictures('characters', id, next))) return;
-    changeLibrary(lib => { lib.characters[id] = next; });
+    await keepFiles(madePictures('characters', id, next), lib => { lib.characters[id] = next; });
   },
   async makeBackground() {
     const made = await designBackground(randomBackground(), '');
     if (!made) return;
     const id = slug(made.name, places(), 'background');
     const next = { name: made.name, image: `art/backgrounds/${id}.svg`, look: made.look };
-    if (!await keepFiles(madePictures('backgrounds', id, next))) return;
-    changeLibrary(lib => { lib.backgrounds[id] = next; });
+    await keepFiles(madePictures('backgrounds', id, next), lib => { lib.backgrounds[id] = next; });
   },
   async changeLook(e) {
     const { kind, id } = libSpot(e), item = S.library[kind][id];
     const made = await (kind === 'characters' ? designCharacter : designBackground)(item.look);
     if (!made) return;
     const next = { ...item, look: made.look };
-    if (!await keepFiles(madePictures(kind, id, next))) return;
-    changeLibrary(lib => { lib[kind][id] = next; });
+    await keepFiles(madePictures(kind, id, next), lib => { lib[kind][id] = next; });
   },
   async addVariable() {
     const id = await askVariable();
@@ -1487,6 +1497,11 @@ const fit = () => document.documentElement.style.setProperty('--h', `${visualVie
 visualViewport?.addEventListener('resize', fit);
 if (window.visualViewport) fit();
 document.addEventListener('visibilitychange', () => { if (document.hidden && S) saveNow(); });
+addEventListener('pagehide', () => {
+  if (!S) return;
+  remainder(store.unsaved(S));
+  saveNow();
+});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 
 try {
@@ -1497,6 +1512,7 @@ try {
   syncConf ??= null; syncBase ??= null; lastSync ??= 0;
   const found = await store.load();
   if (found) {
+    pickUp(found.story);
     upgrade(found.story);
     store.prune(usedFiles(found.story.library)).catch(() => {});
     for (const path of [...found.assets.keys()]) if (!usedFiles(found.story.library).has(path)) found.assets.delete(path);
@@ -1504,7 +1520,7 @@ try {
     unexported = !!found.view.unexported;
     unsynced = found.view.unsynced ?? true;
     setAssets(found.assets);
-    draw();
+    draw(); save();
     $('.step.on')?.scrollIntoView({ block: 'nearest' });
   } else {
     const { story, assets: files } = await fromZip(new Uint8Array(await sampleZip()));
