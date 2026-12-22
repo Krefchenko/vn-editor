@@ -15,7 +15,7 @@ import { findAndReplace } from './replace.js';
 import { openRead } from './readthrough.js';
 import { toWebPage } from './webplayer.js';
 import { fromScript } from './script.js';
-import { drawHelpers, drawText, remember as keepText, writeSwitch } from './scriptview.js';
+import { drawHelpers, drawText, remember as keepText, syncTitle, writeSwitch } from './scriptview.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
@@ -230,6 +230,8 @@ function refresh() {
   $('#stage').innerHTML = stage(look, beatOf(look, now, S.sub));
   $('#views').innerHTML = [['edit', 'Write'], ['map', 'Map'], ['check', 'Check'], ['library', 'Library']].map(([v, t]) => `<button data-a="view" data-v="${v}" aria-pressed="${mode === v}">${t}${v === 'check' && found ? `<span class="count">${found}</span>` : ''}</button>`).join('');
   if ($('#people')) $('#people').innerHTML = [...Object.keys(people()), ''].map(id => `<button class="cast" data-a="addGroup" data-v="${esc(id)}" aria-label="New group for ${esc(personName(id))}">${face(id)}${esc(personName(id))}</button>`).join('');
+  if (mode === 'edit' && writing === 'text') syncTitle(scriptHost);
+  $('#tiptext').textContent = mode === 'edit' && writing === 'text' ? 'Each line is a text box. Start a line with a name and a colon to speak.' : 'Return adds a text box to the group.';
   $('#undo').disabled = !past.length;
   $('#redo').disabled = !future.length;
   $('#where').innerHTML = `<span>Step ${Math.min(S.sel + 1, s.steps.length)} of ${s.steps.length}${now?.type === 'text' ? `, text ${S.sub + 1} of ${now.boxes.length}` : ''}</span><span>Music: ${esc(tuneName(look.music))}</span>`;
@@ -255,7 +257,7 @@ function draw() {
     barShown = true;
     drawText(scriptHost);
   } else {
-    if (barShown) { $('#add').innerHTML = addBar; $('#add').classList.remove('helpers'); barShown = false; }
+    if (barShown) { $('#add').innerHTML = addBar; barShown = false; }
     $('#list').innerHTML = writeSwitch('cards') + `<div class="set"><label>Background<button class="pick" data-a="background" data-scene>${place(s.background)}<span>${esc(places()[s.background]?.name ?? 'Choose')}</span></button></label><label>Music${select('music', [['', 'Keep what’s playing'], ...tuneOptions()], s.music, 'Music', 'data-scene')}</label></div>`
     + notesBox(s)
     + s.steps.map(card).join('')
@@ -1028,7 +1030,9 @@ const scriptHost = {
   change: (edit, key) => change(edit, key),
   select: (step, box) => { S.sel = step; S.sub = box; refresh(); },
   addSpeaker,
+  addVariable,
   makeScene,
+  face,
   openHelp: () => modal(TEXT_HELP, [['ok', 'Done']], 'wide', () => true),
 };
 // A new character from a line the writer typed, and the text read again so that line now speaks.
@@ -1041,13 +1045,21 @@ function addSpeaker(name, text) {
   }, 'speaker' + id);
   keepText(scene(), text);
 }
+// A variable a line uses, made with the text that was typed so the line reads it at once.
+function addVariable(name, text, typed) {
+  change(s => {
+    S.project.variables[name] ??= text ? '' : 0;
+    Object.assign(s, fromScript(typed, s, S).scene);
+  }, 'variable' + name);
+  keepText(scene(), typed);
+}
 // A scene that a line goes to, made in the same chapter as the scene being written.
 function makeScene(id) {
   if (!/^[a-z0-9_]+$/.test(id) || S.scenes[id]) return notice(`“${id}” can’t be a scene name yet. Use small letters, numbers and underscores.`);
-  const old = scene(), chapter = chapterOf(S.cur).id;
+  const old = scene(), chapter = chapterOf(S.cur).id, title = id.replace(/_/g, ' ');
   change(() => {
     S.project.chapters.find(c => c.id === chapter).scenes.push(id);
-    S.scenes[id] = { id, title: '', background: old.background, music: old.music, next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] };
+    S.scenes[id] = { id, title: title[0].toUpperCase() + title.slice(1), background: old.background, music: old.music, next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] };
   }, 'make' + id);
   drawSide();
 }

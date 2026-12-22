@@ -1,23 +1,15 @@
 /* The Text view of the Write screen. Colours come from the variables in style.css. */
 .write-mode{align-self:flex-start;margin:0 0 6px}
-.pane{width:100%;max-width:68ch;margin:0 auto;display:flex;flex-direction:column;gap:18px;padding:8px 4px 40px}
-textarea.script{font-size:18px;line-height:1.6;padding:6px 0;background:transparent;border:0;min-height:60vh;overflow:hidden}
+.pane{width:100%;max-width:68ch;margin:0 auto;display:flex;flex-direction:column;gap:18px;padding:12px 4px 40px;border-top:1px solid var(--line)}
+textarea.script{font-size:18px;line-height:1.6;padding:6px 0;background:transparent;border:0;outline:none;min-height:60vh;overflow:hidden}
+textarea.script::placeholder{color:var(--soft);opacity:1}
 .probs{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:15px}
 .probs li{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .probs li>button:not(.out){text-align:left;color:var(--bad);font-weight:700;padding:0 8px;min-height:44px}
 .how{font-size:14px}
 .how button{min-height:44px;color:var(--act);font-weight:700;padding:0 4px}
-#add.helpers{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:10px;overflow-x:hidden;overflow-y:auto;max-height:40vh}
-#add.helpers .line{display:grid;gap:6px;width:100%}
-#add.helpers .speakers,#add.helpers .steps{display:flex;flex-wrap:wrap;gap:8px}
-#add.helpers small{font-size:14px;color:var(--soft)}
-#hint{position:fixed;z-index:20;display:grid;gap:2px;min-width:200px;max-width:260px;background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:4px;box-shadow:0 8px 24px #0002}
+#hint{position:fixed;z-index:20;display:grid;gap:2px;min-width:200px;max-width:260px;background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:4px}
 #hint[hidden]{display:none}
 #hint button{min-height:44px;justify-content:flex-start;text-align:left;font-weight:700;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px}
 #hint button[aria-selected=true]{background:var(--tint);outline:2px solid var(--act);outline-offset:-2px}
 #hint small{font-weight:500;opacity:.8;font-size:13px}
-@media (max-width:600px){
-  #add.helpers{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:none;scrollbar-width:none}
-  #add.helpers .line{width:auto;flex:none;grid-template-columns:auto}
-  #add.helpers .speakers,#add.helpers .steps{flex-wrap:nowrap}
-}

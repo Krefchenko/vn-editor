@@ -5,11 +5,15 @@ import { fromScript, toScript } from './script.js';
 
 // The script the writer last had for each scene object. Undo brings back a scene object, so its text comes back exactly.
 const texts = new WeakMap();
-let shown = null, found = { problems: [], lines: [] };
+let shown = null, shownId = null, found = { problems: [], lines: [] };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
 const $ = s => document.querySelector(s);
 
-export const scriptFor = (scene, story) => texts.get(scene) ?? toScript(scene, story);
+// A scene with one empty line and no words is shown empty, so the placeholder can say what to type.
+// Its background and music are kept when text is typed, because a script without them keeps them.
+const blank = scene => scene.steps.length === 1 && scene.steps[0].type === 'text' && !scene.steps[0].character
+  && scene.steps[0].boxes.length === 1 && scene.steps[0].boxes[0].text === '' && !scene.title && !scene.next;
+export const scriptFor = (scene, story) => texts.get(scene) ?? (blank(scene) ? '' : toScript(scene, story));
 export const remember = (scene, text) => texts.set(scene, text);
 
 export const writeSwitch = mode => `<div class="seg write-mode" role="group" aria-label="How to write">`
@@ -20,15 +24,17 @@ export const writeSwitch = mode => `<div class="seg write-mode" role="group" ari
 const lineStart = (text, line) => text.split('\n').slice(0, line - 1).reduce((at, l) => at + l.length + 1, 0);
 
 export function drawText(host) {
-  const story = host.story(), scene = host.scene();
+  const story = host.story(), scene = host.scene(), sameScene = shownId === host.sceneId();
+  const hadFocus = document.activeElement?.id === 'script', before = $('#script')?.value ?? '';
   if (!$('#script') || shown !== scene) {
     $('#list').innerHTML = writeSwitch('text')
-      + '<div class="pane"><textarea id="script" class="script" aria-label="Scene script" spellcheck="true"></textarea>'
+      + '<div class="pane"><textarea id="script" class="script" aria-label="Scene script" spellcheck="true" placeholder="Type the first line. Start with a name and a colon for dialogue, such as Mia: Hello"></textarea>'
       + '<ol id="probs" class="probs" aria-label="Problems"></ol>'
       + '<p class="how"><button data-s="help">How this works</button></p></div>';
     const ta = $('#script');
     ta.value = scriptFor(scene, story);
     shown = scene;
+    shownId = host.sceneId();
     found = fromScript(ta.value, scene, story);
     ta.addEventListener('input', () => typed(host));
     ta.addEventListener('keydown', e => keys(host, e));
@@ -36,9 +42,27 @@ export function drawText(host) {
     ta.addEventListener('click', () => { follow(host); suggest(host); });
     ta.addEventListener('keyup', e => /^(Arrow|Home|End|Page)/.test(e.key) && follow(host));
     $('.pane').addEventListener('click', e => tapped(host, e));
+    // After undo or redo, the cursor goes to the first change, which stays in view.
+    const at = sameScene ? commonStart(before, ta.value) : 0;
+    ta.setSelectionRange(at, at);
+    if (hadFocus) ta.focus({ preventScroll: true });
     grow(ta);
+    if (sameScene && at) reveal(ta);
   }
   problems(host);
+}
+
+// Where two texts first differ.
+function commonStart(a, b) {
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return i;
+}
+
+// Scrolls the list so the cursor line is in its upper part, not under the helper bar.
+function reveal(ta) {
+  const list = $('#list'), y = caretAt(ta).y - list.getBoundingClientRect().top;
+  if (y < 80 || y > list.clientHeight - 160) list.scrollTop += y - list.clientHeight * 0.4;
 }
 
 // Every change parses the text at once. The scene is replaced through change(), keyed so typing is one undo step.
@@ -48,6 +72,8 @@ function typed(host, quiet = false) {
   host.change(s => Object.assign(s, found.scene), 'script' + host.sceneId());
   remember(host.scene(), ta.value);
   shown = host.scene();
+  shownId = host.sceneId();
+  $('#title').value = host.scene().title;
   grow(ta);
   follow(host);
   problems(host);
@@ -71,6 +97,7 @@ function problems(host) {
 
 const action = p => {
   if (p.missing?.kind === 'character') return `<button class="out" data-s="addSpeaker" data-name="${esc(p.missing.name)}">Add ${esc(p.missing.name)}</button>`;
+  if (p.missing?.kind === 'variable') return `<button class="out" data-s="addVariable" data-name="${esc(p.missing.name)}" data-text="${p.missing.text ? 1 : 0}">Add ${esc(p.missing.name)}</button>`;
   if (p.missing?.kind === 'scene') return `<button class="out" data-s="makeScene" data-name="${esc(p.missing.name)}">Make this scene</button>`;
   return '';
 };
@@ -89,9 +116,30 @@ function tapped(host, e) {
   }
   if (b.dataset.s === 'addSpeaker') host.addSpeaker(b.dataset.name, ta.value);
   if (b.dataset.s === 'makeScene') host.makeScene(b.dataset.name);
+  if (b.dataset.s === 'addVariable') host.addVariable(b.dataset.name, b.dataset.text === '1', ta.value);
   remember(host.scene(), ta.value);
   shown = host.scene();
   found = fromScript(ta.value, host.scene(), host.story());
+  problems(host);
+}
+
+// The # Title line and the title field show the same title.
+const withTitle = (text, title) => {
+  const lines = text.split('\n'), has = lines[0] === '#' || !!lines[0]?.startsWith('# ');
+  if (title) has ? lines[0] = '# ' + title : lines.unshift('# ' + title);
+  else if (has) lines.shift();
+  return lines.join('\n');
+};
+// Called when the title field changes, so the script's title line follows it.
+export function syncTitle(host) {
+  const ta = $('#script');
+  if (!ta || shownId !== host.sceneId()) return;
+  const want = withTitle(ta.value, host.scene().title);
+  if (want === ta.value) return;
+  ta.value = want;
+  remember(host.scene(), want);
+  shown = host.scene();
+  found = fromScript(want, host.scene(), host.story());
   problems(host);
 }
 
@@ -101,11 +149,12 @@ function grow(ta) {
 }
 
 // ---------- helpers: the add bar in Text mode ----------
-// Each helper inserts a whole line at the cursor, with the part to change selected: [text, [from, to]].
+// Two rows like the Cards view: the speakers with their faces, then the steps. Each inserts a line with the part to change selected.
 function items(host) {
   const story = host.story(), lib = story.library;
   const first = list => Object.values(list)[0]?.name ?? '';
-  const speakers = Object.values(lib.characters).map(c => [c.name, [c.name + ': ', [c.name.length + 2, c.name.length + 2]]]);
+  const speakers = Object.entries(lib.characters).map(([id, c]) => ({ id, label: c.name, insert: [c.name + ': ', [c.name.length + 2, c.name.length + 2]] }));
+  speakers.push({ id: '', label: 'Narrator', insert: ['Narrator: ', [10, 10]] });
   const show = Object.values(lib.characters)[0];
   const variable = Object.keys(story.project.variables)[0] ?? 'points';
   const other = Object.keys(story.scenes).find(id => id !== host.sceneId()) ?? 'next_scene';
@@ -129,14 +178,13 @@ function items(host) {
 
 export function drawHelpers(host) {
   const bar = $('#add'), all = items(host);
-  bar.classList.add('helpers');
-  bar.innerHTML = `<div class="line"><b>Speakers</b><div class="speakers">${all.speakers.map(([label, [text, sel]], i) => `<button class="out" data-h="s${i}">${esc(label)}</button>`).join('') || '<small>Add a character in the Library to speak.</small>'}</div></div>`
-    + `<div class="line"><b>Steps</b><div class="steps">${all.rest.map(([label], i) => `<button class="out" data-h="r${i}">${esc(label)}</button>`).join('')}</div></div>`;
+  bar.innerHTML = `<div class="line"><div class="speakers">${all.speakers.map((sp, i) => `<button class="cast" data-h="s${i}" aria-label="Speak as ${esc(sp.label)}">${host.face(sp.id)}${esc(sp.label)}</button>`).join('')}</div></div>`
+    + `<div>${all.rest.map(([label], i) => `<button class="out" data-h="r${i}">${esc(label)}</button>`).join('')}</div>`;
   bar.onclick = e => {
     const b = e.target.closest('[data-h]');
     if (!b) return;
-    const [kind, i] = [b.dataset.h[0], +b.dataset.h.slice(1)];
-    insert(host, kind === 's' ? all.speakers[i][1] : all.rest[i][1]);
+    const i = +b.dataset.h.slice(1);
+    insert(host, b.dataset.h[0] === 's' ? all.speakers[i].insert : all.rest[i][1]);
   };
 }
 

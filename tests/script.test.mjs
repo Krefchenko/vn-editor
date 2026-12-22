@@ -140,3 +140,23 @@ test('typing one letter into a line keeps every id, and the input scene is not c
     assert.equal(JSON.stringify(scene), before);
   }
 });
+
+test('a first line that is not “# Title” is text, and unknown variables are reported with a way to add them', () => {
+  const st = { project: { variables: { coins: 0 } }, library, scenes: {} };
+  const scene = { id: 's1', title: '', background: '', music: '', next: '', steps: [] };
+  const { scene: out, problems } = fromScript('#Mia: Hi\n@set keeper 2\n@ask gold "x": Name?', scene, st);
+  assert.equal(out.title, '');
+  assert.deepEqual(problems.filter(p => p.missing?.kind === 'variable').map(p => p.missing), [{ kind: 'variable', name: 'keeper', text: false }, { kind: 'variable', name: 'gold', text: true }]);
+});
+
+test('a library name with a comma is written as its id, and blank lines separate groups', () => {
+  const lib = { characters: { mia: { name: 'Mia', poses: { shy: { name: 'Shy, sad' } } } }, backgrounds: {}, music: {}, sounds: {} };
+  const scene = { id: 's1', title: '', background: '', music: '', next: '', steps: [
+    { id: 'a', type: 'text', character: 'mia', pose: 'shy', position: 'left', background: '', music: '', boxes: [{ id: 'b', text: 'Hi' }] },
+    { id: 'c', type: 'text', character: '', background: '', music: '', boxes: [{ id: 'd', text: 'Later.' }] },
+  ] };
+  const st = { project: { variables: {} }, library: lib, scenes: {} };
+  const text = toScript(scene, st);
+  assert.equal(text, 'Mia (shy, left): Hi\n\nLater.\n');
+  assert.deepEqual(fromScript(text, scene, st).problems, []);
+});

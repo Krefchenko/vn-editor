@@ -24,7 +24,7 @@ import { newId } from './story.js';
 // Names are written when they are unambiguous, otherwise by id. Scenes are written by id.
 // Titles, prompts and option texts are single lines.
 
-const isNameSafe = (name, others) => name && name === name.trim() && !/[():\n\\\[\]"]/.test(name)
+const isNameSafe = (name, others) => name && name === name.trim() && !/[():,\n\\\[\]"]/.test(name)
   && !/^[@?#-]/.test(name) && !['narrator', 'none'].includes(name.toLowerCase()) && !others.includes(name.toLowerCase());
 
 // A list entry as the script writes it: its name, or its id when the name would be unclear.
@@ -61,12 +61,19 @@ export function toScript(scene, story) {
   if (scene.background || first?.type === 'background') out.push('@background ' + (scene.background ? bg(scene.background) : ''));
   if (scene.music) out.push('@music ' + music(scene.music));
 
-  scene.steps.forEach((s, i) => {
+  // A blank line before each step that follows other steps, but not between a run of @ lines.
+  const header = out.length;
+  let prev = '';
+  const gap = kind => {
+    if (out.length > header && out.at(-1) !== '' && (kind !== 'cmd' || prev !== 'cmd')) out.push('');
+    prev = kind;
+  };
+  scene.steps.forEach(s => {
+    gap(s.type === 'text' ? 'text' : s.type === 'choice' ? 'choice' : 'cmd');
     if (s.type === 'text') {
       const extras = [s.background && `background ${bg(s.background)}`, s.music && `music ${music(s.music)}`].filter(Boolean);
       const speaker = s.character ? `${who(s.character)} (${[pose(s.character, s.pose), s.position, ...extras].join(', ')}): `
         : extras.length ? `Narrator (${extras.join(', ')}): ` : '';
-      if (!speaker && out.at(-1) !== '' && i > 0) out.push('');
       if (!s.boxes.length) { out.push(speaker ? speaker.slice(0, -2) : 'Narrator'); return; }
       s.boxes.forEach((box, k) => {
         const lines = box.text.split('\n');
@@ -96,8 +103,8 @@ export function toScript(scene, story) {
     if (s.type === 'ask') out.push(`@ask ${[s.var, s.default && JSON.stringify(s.default)].filter(Boolean).join(' ')}: ${s.prompt}`);
     if (s.type === 'event') out.push(`@play ${s.name}` + (s.save_as ? ' -> ' + s.save_as : ''));
   });
-  if (scene.next) out.push('@next ' + scene.next);
-  return out.join('\n') + '\n';
+  if (scene.next) { gap('cmd'); out.push('@next ' + scene.next); }
+  return out.length ? out.join('\n') + '\n' : '';
 }
 
 // ---------- reading the script back ----------
@@ -167,14 +174,20 @@ export function fromScript(text, scene, story, makeId = newId) {
   let group = null, choice = null, open = null, pendingMusic = null, headerBg = false, headerMusic = false, n = 0;
   const problem = (message, missing) => problems.push({ line: n + 1, message, ...(missing && { missing }) });
   // What the scene already uses, so an id missing from the library is read back without a problem.
-  const used = { characters: new Set(), poses: new Set(), backgrounds: new Set(), music: new Set(), sounds: new Set() };
+  const used = { characters: new Set(), poses: new Set(), backgrounds: new Set(), music: new Set(), sounds: new Set(), variables: new Set() };
   const note = (kind, id) => id && used[kind].add(id);
   note('backgrounds', scene.background); note('music', scene.music);
   for (const st of scene.steps) {
     note('backgrounds', st.background); note('music', st.music); note('sounds', st.sound);
     if (['text', 'show', 'hide'].includes(st.type)) note('characters', st.character);
     if (st.type === 'text' || st.type === 'show') note('poses', st.pose);
+    for (const v of [st.var, st.save_as, st.if?.var, ...(st.options ?? []).map(o => o.if?.var)]) note('variables', v);
   }
+  // A variable the story does not have yet is a problem, unless the scene already uses it.
+  const variable = (name, text) => {
+    if (name && !(name in story.project.variables) && !used.variables.has(name)) problem(`There is no variable called ${name}.`, { kind: 'variable', name, text });
+    return name;
+  };
   const named = (kind, text, what) => {
     if (text === '') return '';
     const id = find(lib[kind], text) ?? (used[kind].has(text) ? text : undefined);
@@ -192,7 +205,8 @@ export function fromScript(text, scene, story, makeId = newId) {
   const parseRule = s => {
     const m = s.match(new RegExp(`^(\\S+) ${OP} (.+)$`));
     if (!m) return problem(`“${s}” is not a condition like “var >= 2”`), undefined;
-    return { var: m[1], op: m[2], value: parseValue(m[3]) };
+    const value = parseValue(m[3]);
+    return { var: variable(m[1], typeof value === 'string'), op: m[2], value };
   };
   const sceneRef = s => {
     if (s === '' || story.scenes[s]) return s;
@@ -256,7 +270,8 @@ export function fromScript(text, scene, story, makeId = newId) {
       case 'set': case 'add': {
         const m = text.match(/^(\S+)\s+(.+)$/);
         if (!m) return problem(`@${word} needs a variable and a value`), null;
-        return { type: 'set', var: m[1], op: word, value: parseValue(m[2]) };
+        const value = parseValue(m[2]);
+        return { type: 'set', var: variable(m[1], typeof value === 'string'), op: word, value };
       }
       case 'hide': return { type: 'hide', character: named('characters', text, 'character') };
       case 'show': {
@@ -268,7 +283,7 @@ export function fromScript(text, scene, story, makeId = newId) {
       case 'ask': {
         const m = rest.match(/^(\w*)\s*("(?:[^"\\]|\\.)*")?\s*:\s?(.*)$/);
         if (!m) return problem('@ask needs a question after a colon'), null;
-        return { type: 'ask', prompt: m[3], var: m[1], default: m[2] ? JSON.parse(m[2]) : '' };
+        return { type: 'ask', prompt: m[3], var: variable(m[1], true), default: m[2] ? JSON.parse(m[2]) : '' };
       }
       case 'jump': {
         const m = text.match(/^(\S*)(?:\s+if\s+(.+))?$/);
@@ -276,7 +291,7 @@ export function fromScript(text, scene, story, makeId = newId) {
       }
       case 'play': {
         const m = text.match(/^(.*?)(?:\s*->\s+(\S+))?$/);
-        return { type: 'event', name: m[1], args: {}, save_as: m[2] ?? '' };
+        return { type: 'event', name: m[1], args: {}, save_as: variable(m[2] ?? '', false) };
       }
       case 'music': pendingMusic = text === 'none' ? 'none' : named('music', text, 'music'); return undefined;
       case 'next': result.next = sceneRef(text); return undefined;
@@ -285,7 +300,7 @@ export function fromScript(text, scene, story, makeId = newId) {
   };
   // Scene settings come first, before any step.
   let start = 0;
-  if (lines[0]?.startsWith('#')) { result.title = lines[0] === '#' ? '' : lines[0].slice(2); start = 1; }
+  if (lines[0] === '#' || lines[0]?.startsWith('# ')) { result.title = lines[0] === '#' ? '' : lines[0].slice(2); start = 1; }
   for (; start < lines.length; start++) {
     const m = lines[start].match(/^@(background|music)(?: (.*))?$/);
     if (!m || (m[1] === 'background' && headerBg) || (m[1] === 'music' && headerMusic)) break;
@@ -309,7 +324,7 @@ export function fromScript(text, scene, story, makeId = newId) {
     const bare = raw.startsWith('\\') ? null : raw.match(/^([^():]+?)(?: \(([^()]*)\))?$/);
     const bareWho = bare && (bare[1].toLowerCase() === 'narrator' ? '' : find(lib.characters, bare[1]));
     if (bare && (bare[2] !== undefined || bare[1].toLowerCase() === 'narrator') && bareWho !== undefined) { choice = null; group = null; newText(bareWho, bare[2]); return; }
-    if (raw.startsWith('#')) { problem('A title can only be on the first line, so this line is narrator text'); plainBox(raw); return; }
+    if (raw.startsWith('#') && n > 0) { problem('A title can only be on the first line, so this line is narrator text'); plainBox(raw); return; }
     if (raw.startsWith('@')) {
       const step = command(raw);
       choice = null;
