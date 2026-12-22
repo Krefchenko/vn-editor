@@ -8,6 +8,8 @@ import * as store from './store.js';
 import { adjust, fitOf, fitStyle, setFit } from './fit.js';
 import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, EFFECTS, FORMAT } from './story.js';
 import { variableUses } from './variable-uses.js';
+import { HELP } from './help.js';
+import { startSheet } from './starter.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
@@ -505,9 +507,9 @@ function copyScene() {
   });
   openScene(id);
 }
-function askVariable() {
-  const name = prompt('Name for the new variable, such as mia_trust');
-  return name?.trim() ? slug(name, {}, 'variable') : null;
+async function askVariable() {
+  const name = await ask({ title: 'New variable', text: 'Variables count things such as trust or money.', label: 'Variable name', placeholder: 'mia_trust', ok: 'Add', check: v => v ? '' : 'Give the variable a name.' });
+  return name ? slug(name, {}, 'variable') : null;
 }
 
 // ---------- the library ----------
@@ -695,11 +697,11 @@ async function takeFiles(files, { kind, id, pose, replace }) {
   notice('');
 }
 const libActions = {
-  addCharacter() {
-    const name = prompt('What is the character called?');
-    if (!name?.trim()) return;
+  async addCharacter() {
+    const name = await ask({ title: 'New character', label: 'What is the character called?', placeholder: 'Mia', ok: 'Add', check: v => v ? '' : 'Give the character a name.' });
+    if (!name) return;
     const id = slug(name, people(), 'character');
-    changeLibrary(lib => { lib.characters[id] = { name: name.trim(), color: COLORS[Object.keys(lib.characters).length % COLORS.length], poses: {} }; });
+    changeLibrary(lib => { lib.characters[id] = { name, color: COLORS[Object.keys(lib.characters).length % COLORS.length], poses: {} }; });
   },
   addFiles(e) {
     const what = e.dataset.what, spot = what === 'pose' ? { ...libSpot(e), kind: 'characters' } : { kind: what };
@@ -752,8 +754,8 @@ const libActions = {
     if (!await keepFiles(madePictures(kind, id, next))) return;
     changeLibrary(lib => { lib[kind][id] = next; });
   },
-  addVariable() {
-    const id = askVariable();
+  async addVariable() {
+    const id = await askVariable();
     if (id) change(() => { S.project.variables = { ...S.project.variables, [id]: S.project.variables[id] ?? 0 }; });
   },
   dropVariable(e) {
@@ -818,8 +820,8 @@ const A = {
     pop(e, [['bold', 'Bold'], ['italic', 'Italic'], ['variable', 'Insert a variable'], ...(k ? [['split', 'Start a new group here'], ['up', 'Move up']] : []), ...(k < n - 1 ? [['down', 'Move down']] : []), ['delete', n > 1 ? 'Delete text box' : 'Clear text']], '', what => {
       if (what === 'bold') return wrapInBox(i, k, at, '**');
       if (what === 'italic') return wrapInBox(i, k, at, '*');
-      if (what === 'variable') return pop(e, [...Object.keys(S.project.variables).map(v => [v, esc(v)]), ['+new', 'New variable…']], '', name => {
-        const v = name === '+new' ? askVariable() : name;
+      if (what === 'variable') return pop(e, [...Object.keys(S.project.variables).map(v => [v, esc(v)]), ['+new', 'New variable…']], '', async name => {
+        const v = name === '+new' ? await askVariable() : name;
         if (!v) return;
         const put = `{${v}}`;
         writeInBox(i, k, at, put, [at[0] + put.length, at[0] + put.length], () => { S.project.variables = { ...S.project.variables, [v]: S.project.variables[v] ?? 0 }; });
@@ -874,20 +876,21 @@ const A = {
   chapterMenu(e) {
     const all = S.project.chapters, n = all.findIndex(c => c.id === e.dataset.c), ch = all[n];
     pop(e, [['rename', 'Rename'], ['add', 'Add a scene'], ...(n ? [['up', 'Move up']] : []), ...(n < all.length - 1 ? [['down', 'Move down']] : []),
-      ['delete', `Delete with its ${ch.scenes.length === 1 ? 'scene' : `${ch.scenes.length} scenes`}`, false, all.length < 2]], '', what => {
+      ['delete', `Delete with its ${ch.scenes.length === 1 ? 'scene' : `${ch.scenes.length} scenes`}`, false, all.length < 2]], '', async what => {
       if (what === 'add') return addScene(ch.id);
       if (what === 'rename') {
-        const name = prompt('New name for this chapter', ch.name);
-        if (name?.trim()) change(() => { S.project.chapters[n].name = name.trim(); });
+        const name = await ask({ title: 'Rename chapter', label: 'Chapter name', value: ch.name, ok: 'Rename', check: v => v ? '' : 'Give the chapter a name.' });
+        if (name) change(() => { S.project.chapters[n].name = name; });
       }
       if (what === 'up' || what === 'down') change(() => { const c = S.project.chapters, to = n + (what === 'up' ? -1 : 1); [c[n], c[to]] = [c[to], c[n]]; });
-      if (what === 'delete' && confirm(`Delete “${ch.name}” and its ${ch.scenes.length} ${ch.scenes.length === 1 ? 'scene' : 'scenes'}? Links to them will carry on to the next step instead. You can undo this.`)) {
+      if (what === 'delete' && await sure({ title: `Delete “${ch.name}”?`, text: `${ch.scenes.length === 1 ? 'Its one scene' : `Its ${ch.scenes.length} scenes`} will go too. Links to them will carry on to the next step instead. You can undo this.`, ok: 'Delete', danger: true })) {
         change(() => { S.project.chapters.splice(n, 1); relink(Object.fromEntries(ch.scenes.map(id => [id, '']))); });
       }
     });
   },
-  storyMenu: e => pop(e, [['chapter', 'Add a chapter'], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []), ['import', 'Open a story zip'], ['new', 'Start a new story'], ['sample', 'Open the sample story']], '',
-    what => ({ import: () => $('#file').click(), chapter: addChapter, new: newStory, sample: openSample, sync: () => syncSettings(), export: exportStory })[what]()),
+  storyMenu: e => pop(e, [['help', 'How to write a story'], ['chapter', 'Add a chapter'], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []), ['import', 'Open a story zip'], ['new', 'Start a new story'], ['sample', 'Open the sample story']], '',
+    what => { e.focus({ preventScroll: true }); ({ help: openHelp, import: () => $('#file').click(), chapter: addChapter, new: newStory, sample: openSample, sync: () => syncSettings(), export: exportStory })[what](); }),
+  help: () => openHelp(),
   sync: () => runSync(),
   export: exportStory,
   ...libActions,
@@ -926,7 +929,7 @@ function setRule(holder, v) {
   if (!v) delete holder.if;
   else if (holder.if?.var !== v) holder.if = textVar(v) ? { var: v, op: '==', value: '' } : { var: v, op: '>=', value: 1 };
 }
-document.addEventListener('input', ev => {
+document.addEventListener('input', async ev => {
   const e = ev.target, a = e.dataset.a;
   if (e.id === 'find') return drawSide();
   if (e.id === 'popfind') {
@@ -950,7 +953,7 @@ document.addEventListener('input', ev => {
   if (value === '+new') {
     // A new variable is a number, except for an ask step, which needs text.
     const text = scene().steps[i]?.type === 'ask';
-    value = askVariable();
+    value = await askVariable();
     if (value === null) return draw();
     change(s => { S.project.variables[value] ??= text ? '' : 0; chosen[a](s.steps[i], value, n); });
   } else if (a === 'next') change(s => { s.next = value; });
@@ -972,7 +975,7 @@ document.addEventListener('change', async ev => {
   if (e.id === 'title' && /^new_scene(_\d+)?$/.test(S.cur) && e.value.trim()) renameScene(S.cur, slug(e.value, S.scenes));
   if (e.id === 'file' && e.files[0]) {
     const file = e.files[0];
-    await openZip(() => file.arrayBuffer(), `Open ${file.name}? It replaces the story in the editor${unexported ? ', including changes you haven’t exported' : ''}.`);
+    await openZip(() => file.arrayBuffer(), { title: `Open ${file.name}?`, text: `It replaces the story in the editor${unexported ? ', including changes you haven’t exported' : ''}.`, ok: 'Open', danger: true });
     e.value = '';
   }
 });
@@ -1151,7 +1154,7 @@ async function exportStory() {
   save(); refresh();
 }
 async function openZip(read, question) {
-  if (question && !confirm(question)) return;
+  if (question && !await sure(question)) return;
   try {
     const { story, assets: files } = await fromZip(new Uint8Array(await read()));
     await replaceStory(story, files);
@@ -1179,20 +1182,40 @@ const sampleZip = async () => {
   return reply.arrayBuffer();
 };
 const losing = () => unexported ? 'You have changes that aren’t exported, and they will be lost. ' : '';
-const openSample = () => openZip(sampleZip, `${losing()}Replace the story in the editor with the sample?`);
-function newStory() {
-  const title = prompt(`${losing()}Characters, backgrounds and music are kept. What is the new story called?`);
-  if (!title?.trim()) return;
-  const id = 'scene_1';
+const openSample = () => openZip(sampleZip, { title: 'Open the sample story?', text: `${losing()}It replaces the story in the editor.`, ok: 'Open the sample', danger: true });
+// A story with nothing in it, or with the pictures and sounds kept. Offers to export changes first.
+async function newStory(draft = {}) {
+  const begin = await modal(`<h2>Start a new story</h2>
+    <label>Story title<input id="dlg-field" value="${esc(draft.title ?? '')}" placeholder="Name the story"></label>
+    <fieldset><legend>What to begin with</legend>
+    ${[['scene', 'A first scene with the characters here. You pick who, where and what they say'], ['library', 'An empty story, with the pictures and sounds already here'], ['bare', 'An empty story, with nothing in it']]
+    .map(([v, t]) => `<label class="radio"><input type="radio" name="begin" value="${v}"${v === (draft.how ?? 'scene') ? ' checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>
+    ${unexported ? '<p class="hint">You have changes that aren’t exported. Starting a story replaces them, so export first to keep them.</p>' : ''}
+    <p class="bad" id="dlg-bad" role="alert" hidden></p>`,
+  [...(unexported ? [['export', 'Export first']] : []), ['start', 'Start the story', 'pri'], ['cancel', 'Cancel']], '', v => {
+    const title = $('#dlg-field').value.trim(), how = $('input[name=begin]:checked').value;
+    if (v === 'export') return { export: true, title, how };
+    return title ? { title, how } : complain('Give the story a name.');
+  }, null);
+  if (!begin) return;
+  if (begin.export) {
+    await exportStory();
+    return newStory(begin);
+  }
+  if (begin.how === 'scene') {
+    const story = await startSheet({ library: S.library, title: begin.title, esc, face, picture: img });
+    return story ? replaceStory(story, assets) : newStory(begin);
+  }
+  const bare = begin.how === 'bare', id = 'scene_1', empty = { characters: {}, backgrounds: {}, music: {}, sounds: {} };
   replaceStory({
-    project: { format: FORMAT, title: title.trim(), start: id, variables: {}, chapters: [{ id: 'ch01', name: 'One', scenes: [id] }] },
-    library: S.library,
-    scenes: { [id]: { id, title: 'Scene 1', background: Object.keys(places())[0] ?? '', music: 'none', next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] } },
-  }, assets);
+    project: { format: FORMAT, title: begin.title, start: id, variables: {}, chapters: [{ id: 'ch01', name: 'One', scenes: [id] }] },
+    library: bare ? empty : S.library,
+    scenes: { [id]: { id, title: 'Scene 1', background: bare ? '' : Object.keys(places())[0] ?? '', music: 'none', next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] } },
+  }, bare ? new Map() : assets);
 }
-function addChapter() {
-  const name = prompt('What is the new chapter called?');
-  if (!name?.trim()) return;
+async function addChapter() {
+  const name = await ask({ title: 'New chapter', label: 'What is the chapter called?', placeholder: 'Back in town', ok: 'Add', check: v => v ? '' : 'Give the chapter a name.' });
+  if (!name) return;
   const ids = Object.fromEntries(S.project.chapters.map(c => [c.id, 1]));
   let n = 1;
   while (`ch${String(n).padStart(2, '0')}` in ids) n++;
@@ -1210,6 +1233,7 @@ const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=V
 
 // A window that asks something. Resolves to the value of the button pressed, or null for Escape.
 function dialog(html, buttons = [], cls = '') {
+  if (modalDone) return modalDone.then(() => dialog(html, buttons, cls));
   const d = $('#dlg');
   d.className = cls;
   d.innerHTML = `<div class="dbody">${html}</div>${buttons.length ? `<div class="btns">${buttons.map(([v, t, c]) => `<button data-dlg="${esc(v)}" class="${c ?? 'out'}">${t}</button>`).join('')}</div>` : ''}`;
@@ -1219,12 +1243,89 @@ function dialog(html, buttons = [], cls = '') {
 }
 function closeDialog() {
   answer = null;
-  if ($('#dlg').open) $('#dlg').close();
+  if (!modalDone && $('#dlg').open) $('#dlg').close();
 }
 function reply(value) {
   const done = answer;
   answer = null;
   done?.(value);
+}
+$('#dlg').addEventListener('cancel', () => reply(null));
+
+// A question of its own, such as ask or sure. It waits for any open window to close, shows its
+// buttons and resolves to what act returns. act returns undefined to keep the window open.
+// Escape gives cancel.
+let modalDone = null;
+async function modal(html, buttons, cls, act, cancel) {
+  const d = $('#dlg');
+  while (d.open) await new Promise(done => d.addEventListener('close', done, { once: true }));
+  const back = document.activeElement;
+  d.className = cls;
+  d.innerHTML = `<div class="dbody" tabindex="-1">${html}</div><div class="btns">${buttons.map(([v, t, c]) => `<button data-m="${v}" class="${c ?? 'out'}">${t}</button>`).join('')}</div>`;
+  d.showModal();
+  let release;
+  modalDone = new Promise(done => { release = done; });
+  return new Promise(done => {
+    let ended = false;
+    const end = value => {
+      if (ended) return;
+      ended = true;
+      d.removeEventListener('click', press);
+      d.removeEventListener('cancel', escape);
+      if (d.open) d.close();
+      modalDone = null;
+      release();
+      back?.focus?.({ preventScroll: true });
+      done(value);
+    };
+    // Only Escape fires cancel. A close that the script asks for comes late, so it must not count.
+    const escape = ev => { ev.preventDefault(); end(cancel); };
+    const press = ev => {
+      const b = ev.target.closest('[data-m]');
+      if (!b) return;
+      if (b.dataset.m === 'cancel') return end(cancel);
+      const value = act(b.dataset.m);
+      if (value !== undefined) end(value);
+    };
+    d.addEventListener('click', press);
+    d.addEventListener('cancel', escape);
+    (d.querySelector('input') ?? d.querySelector('.pri, [data-m=cancel]') ?? d.querySelector('.dbody')).focus();
+  });
+}
+// Asks for a line of text. Resolves to the text, or null if cancelled. check returns a message
+// to show in the window, which then stays open, when the text won’t do.
+function ask({ title, text = '', label, value = '', placeholder = '', ok = 'OK', check = () => '' }) {
+  return modal(`<h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}<label>${esc(label)}<input id="dlg-field" value="${esc(value)}" placeholder="${esc(placeholder)}"></label><p class="bad" id="dlg-bad" role="alert" hidden></p>`,
+    [['ok', ok, 'pri'], ['cancel', 'Cancel']], '', () => {
+      const got = $('#dlg-field').value.trim(), message = check(got);
+      return message ? complain(message) : got;
+    }, null);
+}
+// Asks a yes or no question. Resolves to true for OK, and false for Cancel or Escape.
+function sure({ title, text = '', ok = 'OK', danger = false }) {
+  return modal(`<h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}`,
+    [['ok', ok, danger ? 'danger' : 'pri'], ['cancel', 'Cancel']], '', v => v === 'ok', false);
+}
+// Shows a message in the open window, which stays open.
+function complain(message) {
+  $('#dlg-bad').textContent = message;
+  $('#dlg-bad').hidden = false;
+  $('#dlg-field')?.focus();
+}
+const openHelp = () => modal(HELP, [['ok', 'Done']], 'wide', () => true);
+// Shown once, the first time the sample opens.
+async function welcome() {
+  const next = await modal(`<h2>Welcome</h2><p>This editor makes visual novels: scenes of dialogue, choices, pictures and sounds. A sample story is open so you can see how one is put together. Changes are saved on this device as you go.</p>`,
+    [['look', 'Look around the sample', 'pri'], ['new', 'Start my own story'], ['help', 'How to write a story']], '', v => v);
+  if (next === 'new') return newStory();
+  if (next === 'help') return openHelp();
+}
+function firstTime() {
+  try {
+    if (localStorage.getItem('vn-welcomed')) return false;
+    localStorage.setItem('vn-welcomed', '1');
+    return true;
+  } catch { return false; }
 }
 
 const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }); };
@@ -1377,6 +1478,7 @@ try {
   } else {
     const { story, assets: files } = await fromZip(new Uint8Array(await sampleZip()));
     await replaceStory(story, files);
+    if (firstTime()) welcome();
   }
 } catch (e) {
   notice(`The editor could not start (${e.message}). Reload the page to try again.`);
