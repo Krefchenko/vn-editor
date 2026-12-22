@@ -97,7 +97,7 @@ textarea::placeholder,input::placeholder{color:var(--soft);opacity:1}
 .issue b{display:block}.issue .bgth{width:60px;height:40px}
 .count{display:inline-grid;place-items:center;min-width:22px;height:22px;border-radius:11px;background:var(--bad);color:var(--bg);font-size:13px;margin-left:6px;padding:0 5px}
 
-#pop{position:fixed;z-index:20;background:var(--card);border:1.5px solid var(--line);border-radius:16px;box-shadow:0 12px 36px #2b183040;padding:8px;display:none;max-height:min(420px,80%);overflow:auto;width:260px}
+#pop{position:fixed;z-index:20;background:var(--card);border:1.5px solid var(--line);border-radius:16px;box-shadow:0 12px 36px #2b183040;padding:8px;display:none;max-height:min(480px,80%);overflow:auto;width:260px}
 #pop.grid{width:336px;max-width:calc(100% - 16px)}
 #pop.open{display:block}#pop.grid.open{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 #pop.two.open{grid-template-columns:1fr 1fr}

@@ -1,7 +1,7 @@
 // Keeps a copy of the editor on the iPad so it opens without internet.
 // Change VERSION whenever any file below changes, or iPads keep the old one.
-const VERSION = 'vn-editor-5';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'runner.js', 'store.js', 'story.js', 'sync.js', 'zip.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'sample-story.zip'];
+const VERSION = 'vn-editor-6';
+const FILES = ['./', 'index.html', 'app.js', 'check.js', 'fit.js', 'help.js', 'maker.css', 'maker.js', 'play.js', 'reader.css', 'reader.js', 'readthrough.css', 'readthrough.js', 'replace.js', 'runner.js', 'starter.js', 'store.js', 'story.js', 'style.css', 'sync.js', 'text.js', 'variable-uses.js', 'webplayer.js', 'zip.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'sample-story.zip'];
 
 self.addEventListener('install', e => e.waitUntil(
   caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

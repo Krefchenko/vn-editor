@@ -1,0 +1,57 @@
+/* The reader in a story's web copy. The stage looks like the editor's preview (.stage in style.css),
+   using the same colours: ink, paper, pink, cobalt and the dark letterbox. */
+
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; margin: 0; }
+body { background: #140c17; color: #2b1830; font: 500 16px/1.45 ui-rounded, "Hiragino Maru Gothic ProN", system-ui, sans-serif; overflow: hidden; }
+[hidden] { display: none !important; }
+button, input { font: inherit; }
+button { min-height: 44px; min-width: 44px; border: 0; border-radius: 12px; padding: 0 18px; background: #fffaf8; color: #2b1830; font-weight: 700; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+.pri { background: #2440e0; color: #fffaf8; }
+:focus-visible { outline: 3px solid #ffd0d8; outline-offset: 2px; }
+
+#reader { position: fixed; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+.cover { width: min(100% - 32px, 420px); display: grid; gap: 14px; padding: 28px 24px; border-radius: 20px; background: #fffaf8; color: #2b1830; text-align: center; }
+.cover h1 { margin: 0 0 6px; font-size: clamp(24px, 6vw, 36px); line-height: 1.2; font-weight: 900; overflow-wrap: anywhere; }
+.cover button { width: 100%; }
+
+.stage { position: relative; width: min(100%, calc((100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 16 / 9)); aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #1b1220; container-type: inline-size; color: #2b1830; }
+.stage:focus { outline: none; }
+.stage::after { content: ''; position: absolute; inset: 0; z-index: 1; opacity: 0; pointer-events: none; }
+.layer { position: absolute; inset: 0; }
+.back { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.who { position: absolute; top: 8%; bottom: 0; width: 50%; left: 25%; }
+.who.left { left: -5%; }
+.who.right { left: 55%; }
+.who img { width: 100%; height: 100%; object-fit: contain; }
+.who.dim { filter: brightness(.68); }
+
+.say { position: absolute; left: 3%; right: 3%; bottom: 4%; min-height: 27%; max-height: 73%; overflow: auto; background: #fffaf8f2; border-radius: 12px; padding: 2.2cqw 3cqw; font-size: clamp(16px, 3.4cqw, 26px); line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
+.say b { display: table; color: #fffaf8; border-radius: 8px; padding: .05em .7em; margin: -1.35em 0 .35em; font-size: .95em; position: relative; top: -.35em; }
+
+.opts { position: absolute; inset: 0; background: #1b122099; display: flex; flex-direction: column; justify-content: center; gap: 2cqw; padding: 66px 12% 4%; overflow: auto; }
+.opts p { margin: 0; color: #fffaf8; font-weight: 700; text-align: center; font-size: clamp(16px, 3cqw, 24px); }
+.opts button { background: #fffaf8; color: #2b1830; border-radius: 12px; font-weight: 700; font-size: clamp(16px, 2.9cqw, 22px); padding: .4em 1em; }
+.opts form { display: flex; flex-direction: column; gap: 2cqw; }
+.opts input { min-height: 44px; border: 0; border-radius: 12px; padding: 0 12px; background: #fffaf8; color: #2b1830; font-size: clamp(16px, 3cqw, 22px); }
+
+.bar { position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; gap: 8px; pointer-events: none; }
+.bar button { pointer-events: auto; padding: 0 14px; font-size: 15px; }
+
+.log { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; gap: 10px; padding: 16px 20px; background: #140c17f2; color: #fffaf8; }
+.log h2 { margin: 0; font-size: 20px; }
+.log p { margin: 0; color: #c9b3c8; }
+.log ol { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.log li { padding: 8px 0; border-bottom: 1px solid #fffaf81f; overflow-wrap: anywhere; }
+.log b { color: #ffd0d8; }
+.log .pri { align-self: flex-end; }
+
+.stage.shake .layer { animation: shake .5s; }
+.stage.flash::after { background: #fffaf8; animation: flash .6s ease-out; }
+.stage.fade::after { background: #000; animation: fade 1.2s ease-in-out; }
+@keyframes shake { 20%, 60% { transform: translateX(-1.5%); } 40%, 80% { transform: translateX(1.5%); } }
+@keyframes flash { from { opacity: .9; } to { opacity: 0; } }
+@keyframes fade { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+

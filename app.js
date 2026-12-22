@@ -10,6 +10,9 @@ import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reacha
 import { variableUses } from './variable-uses.js';
 import { HELP } from './help.js';
 import { startSheet } from './starter.js';
+import { findAndReplace } from './replace.js';
+import { openRead } from './readthrough.js';
+import { toWebPage } from './webplayer.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
@@ -351,7 +354,7 @@ function pop(from, items, cls, then, kind) {
   }
   popped = { from, then, kind };
   p.className = cls + ' open';
-  p.innerHTML = (items.length > 8 ? '<input id="popfind" type="search" placeholder="Search" aria-label="Search this list">' : '')
+  p.innerHTML = (items.length > 8 && cls !== 'menu' ? '<input id="popfind" type="search" placeholder="Search" aria-label="Search this list">' : '')
     + items.map(([v, html, on, off]) => `<button data-pick="${esc(v)}" aria-selected="${!!on}"${off ? ' disabled' : ''}>${html}</button>`).join('');
   const b = from.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight, below = b.bottom + 6;
   p.style.left = Math.max(8, Math.min(b.left, innerWidth - w - 8)) + 'px';
@@ -792,6 +795,13 @@ function fitStep(b) {
 }
 
 // ---------- buttons ----------
+// What the find and read-through views need from the editor.
+const tools = {
+  story: () => S,
+  chapter: () => chapterOf(S.cur).id,
+  commit: next => change(() => Object.assign(S, { project: next.project, scenes: next.scenes })),
+  open: (id, i, k) => openScene(id, i, k),
+};
 const A = {
   open: e => openScene(e.dataset.id, ...(e.dataset.i ? [+e.dataset.i, +(e.dataset.k ?? 0)] : [])),
   whereVar: e => { openVar = openVar === e.dataset.id ? '' : e.dataset.id; drawLibrary(); },
@@ -888,8 +898,12 @@ const A = {
       }
     });
   },
-  storyMenu: e => pop(e, [['help', 'How to write a story'], ['chapter', 'Add a chapter'], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []), ['import', 'Open a story zip'], ['new', 'Start a new story'], ['sample', 'Open the sample story']], '',
-    what => { e.focus({ preventScroll: true }); ({ help: openHelp, import: () => $('#file').click(), chapter: addChapter, new: newStory, sample: openSample, sync: () => syncSettings(), export: exportStory })[what](); }),
+  storyMenu: e => pop(e, [['help', 'How to write a story'], ['read', 'Read it through'], ['find', 'Find and replace'], ['chapter', 'Add a chapter'],
+    ['webpage', 'Make a copy to share'], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []),
+    ['new', 'Start a new story'], ['import', 'Open a story zip'], ['sample', 'Open the sample story']], 'menu', what => {
+    e.focus({ preventScroll: true });
+    ({ help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), chapter: addChapter, webpage: makeWebPage, sync: () => syncSettings(), export: exportStory, new: newStory, import: () => $('#file').click(), sample: openSample })[what]();
+  }),
   help: () => openHelp(),
   sync: () => runSync(),
   export: exportStory,
@@ -1152,6 +1166,23 @@ async function exportStory() {
   }
   unexported = false;
   save(); refresh();
+}
+// One .html file that plays the story in any browser, with its pictures and sounds inside.
+async function makeWebPage() {
+  const bytes = [...usedFiles(S.library)].reduce((n, path) => n + (assets.get(path)?.length ?? 0), 0);
+  const mb = bytes * 4 / 3 / 1e6;
+  if (mb > 25 && !await sure({ title: 'Make a large copy?', text: `It will be about ${Math.round(mb)} MB, because it holds every picture and sound the story uses.`, ok: 'Make it' })) return;
+  try {
+    const file = new File([await toWebPage(S, assets)], `${slug(S.project.title, {}, 'story')}.html`, { type: 'text/html' });
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
+    else {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') notice(`The copy could not be made (${e.message}).`);
+  }
 }
 async function openZip(read, question) {
   if (question && !await sure(question)) return;
