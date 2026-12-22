@@ -1,9 +1,9 @@
 // The story itself: making ids, reading and writing the story folder, and finding mistakes.
-// The format is described in godot-project/STORY_FORMAT.md.
+// The format is described in STORY_FORMAT.md, in the Godot project.
 
 import { readZip, writeZip } from './zip.js';
 
-export const FORMAT = 2;
+export const FORMAT = 3;
 
 export const newId = prefix => prefix + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(36).padStart(2, '0')).join('');
 export const clone = o => JSON.parse(JSON.stringify(o));
@@ -20,7 +20,7 @@ export function slug(text, taken = {}, fallback = 'scene') {
 
 export const sceneIds = story => story.project.chapters.flatMap(c => c.scenes);
 
-// Brings a story from an older editor up to date. Version 1 stories need nothing else.
+// Brings a story from an older editor up to date. Older stories need nothing else.
 export function upgrade(story) {
   story.project.format = FORMAT;
   story.project.variables ??= {};
