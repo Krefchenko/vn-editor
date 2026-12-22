@@ -346,6 +346,9 @@ function panMap(e) {
 
 // A long way to an ending keeps its first and last three choices, with a count in between.
 const shortPath = path => path.length > 6 ? [...path.slice(0, 3), `… ${path.length - 6} more`, ...path.slice(-3)].join(' › ') : path.join(' › ');
+// What each number variable can be when a play gets to an ending, e.g. “ana 4–9 · ben 0”.
+// Variables that never leave their starting value are left out.
+const levels = ranges => Object.entries(ranges).filter(([name, [low, high]]) => low !== high || low !== S.project.variables[name]).map(([name, [low, high]]) => `${esc(name)} ${Math.round(low * 100) / 100}${low === high ? '' : '–' + Math.round(high * 100) / 100}`).join(' · ');
 
 function drawCheck() {
   const fix = issues(S, assets), ready = playFresh(), how = ready ? plays.result : null;
@@ -364,7 +367,7 @@ function drawCheck() {
     + '<h3>When played</h3>' + (!how ? '<p>Checking the routes…</p>' : (problems.length ? problems.map(jump).join('') : `<p>${how.complete ? 'Every scene and option can be reached.' : 'Nothing found in the routes that were checked.'}</p>`))
     + (how && !how.complete ? '<p>The check stopped early, so some routes weren’t tried.</p>' : '')
     + '<h3>Endings</h3>' + (!how ? '<p>Checking the routes…</p>' : how.endings.length
-      ? how.endings.map(e => `<button class="issue" data-a="open" data-id="${esc(e.scene)}">${place(S.scenes[e.scene].background)}<span><b>${esc(sceneName(e.scene))}</b>${esc(shortPath(e.path) || 'Starts here')}</span></button>`).join('')
+      ? how.endings.map(e => `<button class="issue" data-a="open" data-id="${esc(e.scene)}">${place(S.scenes[e.scene].background)}<span><b>${esc(sceneName(e.scene))}</b>${esc(shortPath(e.path) || 'Starts here')}${levels(e.ranges) ? `<br><small>${levels(e.ranges)}</small>` : ''}</span></button>`).join('')
       : '<p>No play reaches an ending.</p>')
     + '<h3>Your story in numbers</h3>'
     + `<div class="stats"><div><b>${n.words.toLocaleString('en-GB')}</b><small>words</small></div><div><b>${n.scenes}</b><small>${n.scenes === 1 ? 'scene' : 'scenes'}</small></div><div><b>${n.choices}</b><small>${n.choices === 1 ? 'choice' : 'choices'}</small></div><div><b>${how ? n.endings + plus : '…'}</b><small>${how && n.endings === 1 ? 'ending' : 'endings'}</small></div><div><b>${minutes}</b><small>${minutes === '1' || minutes === 1 ? 'minute' : 'minutes'} to read</small></div></div>`

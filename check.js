@@ -141,9 +141,15 @@ export function explore(story, limits = {}) {
       // Nodes come in the order they were found, so the first one to an ending is the shortest.
       const path = [];
       for (let v = u; nodes[v].parent !== -1; v = nodes[v].parent) if (nodes[v].label) path.unshift(nodes[v].label);
-      endings.set(node.scene, { scene: node.scene, states: 0, path });
+      endings.set(node.scene, { scene: node.scene, states: 0, path, ranges: {} });
     }
-    endings.get(node.scene).states++;
+    const ending = endings.get(node.scene);
+    ending.states++;
+    // The lowest and highest value each number variable has at this ending, over every way to it.
+    for (const [name, value] of Object.entries(node.vars)) if (typeof value === 'number') {
+      const range = ending.ranges[name];
+      ending.ranges[name] = range ? [Math.min(range[0], value), Math.max(range[1], value)] : [value, value];
+    }
   });
   const reading = endings.size && low[0] !== undefined ? { shortest: low[0], longest: high[0] } : null;
   return { scenes, options: offered, endings: [...endings.values()], endless: [...new Set([...loops, ...stuck])], complete, states: nodes.length, reading };
