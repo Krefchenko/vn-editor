@@ -1,5 +1,7 @@
 import { Runner } from './runner.js';
 import { explore, numbers, playedIssues } from './check.js';
+import { Play } from './play.js';
+import { toHtml, plain } from './text.js';
 import { GitHub, sync, SyncError } from './sync.js';
 import * as store from './store.js';
 import { adjust, fitOf, fitStyle, setFit } from './fit.js';
@@ -97,17 +99,22 @@ function stage(look, beat, live) {
   for (const [id, at] of Object.entries(look.cast)) h += `<div class="who ${at.position}${beat?.character && beat.character !== id ? ' dim' : ''}" style="${fitStyle(people()[id]?.poses?.[at.pose])}">${sprite(id, at.pose, '')}</div>`;
   if (beat?.type === 'text') {
     const color = /^#[0-9a-f]{6}$/i.test(people()[beat.character]?.color) ? people()[beat.character].color : '#2440e0';
-    h += `<div class="say">${beat.character ? `<b style="background:${color}">${esc(personName(beat.character))}</b>` : ''}${esc(beat.text) || '…'}</div>`;
+    h += `<div class="say">${beat.character ? `<b style="background:${color}">${esc(look.fill(personName(beat.character)))}</b>` : ''}${toHtml(esc(beat.text)) || '…'}</div>`;
   }
   const button = (attrs, text) => live ? `<button ${attrs}>${text}</button>` : `<span>${text}</span>`;
-  if (beat?.type === 'choice') h += `<div class="opts"><p>${esc(beat.prompt)}</p>${beat.options.map(o => button(`data-option="${o.index}"`, esc(o.text) || '…')).join('')}</div>`;
+  if (beat?.type === 'choice') h += `<div class="opts"><p>${toHtml(esc(beat.prompt))}</p>${beat.options.map(o => button(`data-option="${o.index}"`, esc(plain(o.text)) || '…')).join('')}</div>`;
+  if (beat?.type === 'ask') h += `<div class="opts"><p>${toHtml(esc(beat.prompt))}</p>${live ? `<form data-form="ask"><input aria-label="Your answer" placeholder="${esc(beat.default)}" autocomplete="off"><button>OK</button></form>` : `<span class="field">${esc(beat.default)}</span>`}</div>`;
+  if (beat?.type === 'wait' && !live) h += `<div class="opts"><p>Pause, ${beat.seconds} ${beat.seconds === 1 ? 'second' : 'seconds'}</p></div>`;
   if (beat?.type === 'event') h += `<div class="opts"><p>Godot runs “${esc(beat.name)}” here</p>${live ? button('data-result="1"', 'Pretend the player won') + button('data-result="0"', 'Pretend the player lost') : ''}</div>`;
-  if (beat?.type === 'end') h += `<div class="opts"><p>End of this path</p><button data-a="stop">Back to the editor</button></div>`;
+  if (beat?.type === 'end') h += `<div class="opts"><p>End of this path</p>${button('data-p="close"', 'Back to the editor')}</div>`;
   return h;
 }
-function beatOf(s, box) {
-  if (s?.type === 'text') return { type: 'text', character: s.character, text: s.boxes[box]?.text };
-  if (s?.type === 'choice') return { type: 'choice', prompt: s.prompt, options: s.options.map((o, index) => ({ index, text: o.text })) };
+// Fills in variables from look, so the editor's preview shows their starting values.
+function beatOf(look, s, box) {
+  if (s?.type === 'text') return { type: 'text', character: s.character, text: look.fill(s.boxes[box]?.text ?? '') };
+  if (s?.type === 'choice') return { type: 'choice', prompt: look.fill(s.prompt), options: s.options.map((o, index) => ({ index, text: look.fill(o.text) })) };
+  if (s?.type === 'ask') return { type: 'ask', prompt: look.fill(s.prompt ?? ''), default: s.default ?? '' };
+  if (s?.type === 'wait') return { type: 'wait', seconds: s.seconds ?? 1 };
   if (s?.type === 'event') return s;
 }
 
@@ -191,7 +198,7 @@ const snippet = (text, find) => { const at = text.toLowerCase().indexOf(find); r
 // The parts that follow the cursor. Leaves the text boxes alone, so typing isn't disturbed.
 function refresh() {
   const s = scene(), now = s.steps[S.sel], found = issues(S, assets).length, look = stageAt(S.sel);
-  $('#stage').innerHTML = stage(look, beatOf(now, S.sub));
+  $('#stage').innerHTML = stage(look, beatOf(look, now, S.sub));
   $('#views').innerHTML = [['edit', 'Write'], ['map', 'Map'], ['check', 'Check'], ['library', 'Library']].map(([v, t]) => `<button data-a="view" data-v="${v}" aria-pressed="${mode === v}">${t}${v === 'check' && found ? `<span class="count">${found}</span>` : ''}</button>`).join('');
   $('#people').innerHTML = [...Object.keys(people()), ''].map(id => `<button class="cast" data-a="addGroup" data-v="${esc(id)}" aria-label="New group for ${esc(personName(id))}">${face(id)}${esc(personName(id))}</button>`).join('');
   $('#undo').disabled = !past.length;
@@ -838,8 +845,7 @@ const A = {
   sync: () => runSync(),
   export: exportStory,
   ...libActions,
-  play: () => play(),
-  stop: () => stop(),
+  play: e => play(e.dataset.start !== undefined),
 };
 // Copies need ids of their own.
 const renew = s => ({ ...s, id: newId('s'), ...(s.boxes && { boxes: s.boxes.map(b => newBox(b.text)) }), ...(s.options && { options: s.options.map(o => ({ ...o, id: newId('o') })) }) });
@@ -947,12 +953,7 @@ document.addEventListener('click', ev => {
     closePop();
     if (same) return;
   }
-  if (player) {
-    const option = ev.target.closest('[data-option]'), result = ev.target.closest('[data-result]');
-    if (ev.target.id === 'hit') return showPlay(player.advance());
-    if (option) return showPlay(player.choose(+option.dataset.option));
-    if (result) return showPlay(player.finishEvent(+result.dataset.result));
-  }
+  if (player) return player.click(ev);
   if ($('#app').classList.contains('drawer') && !ev.target.closest('#side, #menu')) return $('#app').classList.remove('drawer');
   follow(ev.target);
   const e = ev.target.closest('button[data-a]'), i = +(e?.closest('.step')?.dataset.i ?? 0);
@@ -964,9 +965,9 @@ document.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); $('#dlg .btns .pri')?.click(); }
     return;
   }
+  if (player) return player.key(ev);
   if (ev.key === 'Escape') {
     if (popped) { const { from } = popped; closePop(); from.focus(); }
-    else if (player) stop();
     else $('#app').classList.remove('drawer');
     return;
   }
@@ -1066,33 +1067,23 @@ document.addEventListener('pointerup', drop);
 document.addEventListener('pointercancel', drop);
 
 // ---------- playing ----------
-const tune = new Audio(), sample = new Audio();
-tune.loop = true;
-let playing = 'none';
-function play() {
-  player = new Runner(S);
-  $('#play').classList.add('open');
-  showPlay(player.start(S.cur, S.sel, S.sub));
-}
-function showPlay(beat) {
-  $('#play').innerHTML = `<div class="stage">${stage(player, beat, true)}${beat.type === 'text' ? '<button id="hit" aria-label="Next"></button>' : ''}</div><div class="bar"><button data-a="stop">Close</button><span>Music: ${esc(tuneName(player.music))}</span>${Object.entries(player.vars).map(([k, v]) => `<span>${esc(k)}: ${esc(v)}</span>`).join('')}</div>`;
-  $('#play').querySelector('#hit, .opts button, .bar button').focus({ preventScroll: true });
-  for (const id of beat.sounds ?? []) {
-    const url = urls.get(sounds()[id]?.file);
-    if (url) new Audio(url).play().catch(() => {});
-  }
-  if (player.music === playing) return;
-  playing = player.music;
-  tune.pause();
-  const url = urls.get(tunes()[playing]?.file);
-  if (url) { tune.src = url; tune.play().catch(() => {}); }
+// The play view is in play.js. This is what it is given from the editor.
+const sample = new Audio();
+const host = {
+  root: $('#play'),
+  stage, esc, tuneName,
+  soundFile: id => urls.get(sounds()[id]?.file),
+  tuneFile: id => urls.get(tunes()[id]?.file),
+  edit: (id, i, k) => { stop(); openScene(id, i, k); },
+  close: () => { stop(); $('[data-a="play"].pri')?.focus({ preventScroll: true }); },
+};
+function play(fromStart) {
+  stop();
+  player = new Play(S, host, fromStart ? { id: S.project.start, step: 0, box: 0 } : { id: S.cur, step: S.sel, box: S.sub });
 }
 function stop() {
+  player?.close();
   player = null;
-  playing = 'none';
-  tune.pause();
-  $('#play').className = '';
-  $('#play').innerHTML = '';
 }
 
 // ---------- opening and exporting ----------
