@@ -6,6 +6,7 @@ import { GitHub, sync, SyncError } from './sync.js';
 import { background, character, designBackground, designCharacter, POSES, randomBackground, randomLook } from './maker.js';
 import * as store from './store.js';
 import { adjust, fitOf, fitStyle, setFit } from './fit.js';
+import * as versions from './versions.js';
 import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, EFFECTS, FORMAT } from './story.js';
 import { variableUses } from './variable-uses.js';
 import { HELP } from './help.js';
@@ -76,7 +77,7 @@ function save() {
 }
 function saveNow() {
   clearTimeout(saveTimer);
-  saving = saving.then(() => store.save(S, viewState())).then(() => { notice(''); remainder(null); }, e => notice(`Your latest changes aren’t saved on this device (${e.message}). Export a copy now.`));
+  saving = saving.then(() => store.save(S, viewState())).then(() => { notice(''); remainder(null); versions.touch(); }, e => notice(`Your latest changes aren’t saved on this device (${e.message}). Export a copy now.`));
   return saving;
 }
 // The database can't finish a save while the page is closing, so the last edits are put aside
@@ -908,11 +909,11 @@ const A = {
       }
     });
   },
-  storyMenu: e => pop(e, [['help', 'How to write a story'], ['read', 'Read it through'], ['find', 'Find and replace'], ['chapter', 'Add a chapter'],
+  storyMenu: e => pop(e, [['help', 'How to write a story'], ['read', 'Read it through'], ['find', 'Find and replace'], ['versions', 'Earlier versions'], ['chapter', 'Add a chapter'],
     ['webpage', 'Make a copy to share'], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []),
     ['new', 'Start a new story'], ['import', 'Open a story zip'], ['sample', 'Open the sample story']], 'menu', what => {
     e.focus({ preventScroll: true });
-    ({ help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), chapter: addChapter, webpage: makeWebPage, sync: () => syncSettings(), export: exportStory, new: newStory, import: () => $('#file').click(), sample: openSample })[what]();
+    ({ help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), versions: openVersions, chapter: addChapter, webpage: makeWebPage, sync: () => syncSettings(), export: exportStory, new: newStory, import: () => $('#file').click(), sample: openSample })[what]();
   }),
   help: () => openHelp(),
   sync: () => runSync(),
@@ -1204,6 +1205,7 @@ async function openZip(read, question) {
 async function replaceStory(story, files) {
   await saving;
   clearTimeout(saveTimer);
+  await versions.keep(S, assets);
   const next = { ...story, cur: story.project.start, sel: 0, sub: 0 };
   await store.replaceAll(story, files, { cur: next.cur, sel: 0, sub: 0, unexported: false, unsynced: true });
   // Another story: the next sync asks which story to keep.
@@ -1253,6 +1255,13 @@ async function newStory(draft = {}) {
     library: bare ? empty : S.library,
     scenes: { [id]: { id, title: 'Scene 1', background: bare ? '' : Object.keys(places())[0] ?? '', music: 'none', next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] } },
   }, bare ? new Map() : assets);
+}
+// Puts one scene back from an earlier version, as one undo step.
+async function bringBack(part) {
+  await keepFiles([...part.files], () => { S.project = part.project; S.library = part.library; S.scenes[part.id] = part.scene; S.cur = part.id; S.sel = 0; S.sub = 0; });
+}
+function openVersions() {
+  return versions.open({ current: () => ({ story: S, assets }), dialog, close: closeDialog, notice, script: scriptOf, replace: replaceStory, bringBack });
 }
 async function addChapter() {
   const name = await ask({ title: 'New chapter', label: 'What is the chapter called?', placeholder: 'Back in town', ok: 'Add', check: v => v ? '' : 'Give the chapter a name.' });
@@ -1473,6 +1482,7 @@ async function runSync() {
     const out = await sync(new GitHub(syncConf), syncConf.folder, { project: S.project, library: S.library, scenes: S.scenes }, assets, syncBase,
       async q => { const a = await askSync(q); busy(); return a; });
     if (!out) { closeDialog(); return notice('Syncing stopped. Nothing was changed.'); }
+    if (out.report.got.length) await versions.keep(S, assets);
     for (const [path, data] of out.files) await addAsset(path, data);
     S = { ...out.story, cur: out.story.scenes[S.cur] ? S.cur : out.story.project.start, sel: S.sel, sub: S.sub };
     past = []; future = [];
@@ -1527,6 +1537,8 @@ try {
     await replaceStory(story, files);
     if (firstTime()) welcome();
   }
+  versions.watch(() => ({ story: S, assets }));
+  versions.keep(S, assets);
 } catch (e) {
   notice(`The editor could not start (${e.message}). Reload the page to try again.`);
 }

@@ -12,7 +12,8 @@ const all = request => new Promise((ok, fail) => {
   request.onerror = () => fail(request.error);
 });
 
-const STORES = ['story', 'scenes', 'assets'];
+// 'history' holds the records of earlier versions, 'pieces' the content they point to (see versions.js).
+const STORES = ['story', 'scenes', 'assets', 'history', 'pieces'];
 
 // Opens whatever version is there, and upgrades only if a store is missing. An upgrade waits
 // for every other copy of the editor to let go, so each copy closes its connection when asked.
@@ -84,6 +85,23 @@ export async function putAsset(path, data) {
 export async function prune(keep) {
   const tx = db.transaction('assets', 'readwrite'), files = tx.objectStore('assets');
   for (const path of await all(files.getAllKeys())) if (!keep.has(path)) files.delete(path);
+  await done(tx);
+}
+
+// Earlier versions. Each piece (a scene, the project, the library or a picture or sound) is kept once, under its hash.
+export const versionRecords = () => all(db.transaction('history').objectStore('history').getAll());
+export const pieceKeys = () => all(db.transaction('pieces').objectStore('pieces').getAllKeys());
+export async function readPieces(hashes) {
+  const files = db.transaction('pieces').objectStore('pieces'), values = await Promise.all(hashes.map(hash => all(files.get(hash))));
+  return new Map(hashes.map((hash, i) => [hash, values[i]]));
+}
+// One transaction, so a version is either fully there or not at all.
+export async function commitVersion({ record, pieces, remove, gone }) {
+  const tx = db.transaction(['history', 'pieces'], 'readwrite');
+  for (const [hash, value] of pieces) tx.objectStore('pieces').put(value, hash);
+  for (const hash of gone) tx.objectStore('pieces').delete(hash);
+  tx.objectStore('history').put(record, record.id);
+  for (const id of remove) tx.objectStore('history').delete(id);
   await done(tx);
 }
 
