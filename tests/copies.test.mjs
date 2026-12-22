@@ -71,16 +71,19 @@ test('a copy keeps a story change made in another copy when it saves a scene', {
 test('a copy does not save over a story that another copy has replaced', { skip }, async () => {
   const { a, b, context } = await twoCopies();
   try {
-    await b.click('button.dots[data-a="storyMenu"]');
-    await b.click('#pop button[data-pick="new"]');
-    await b.fill('#dlg-field', 'Other story');
-    await b.check('input[name=begin][value=bare]');
-    await b.click('#dlg button.pri');
-    await b.waitForTimeout(900);
+    // The other copy puts another story in this one's place, as going back to an earlier version does.
+    await b.goto(new URL('store.js', b.url()).href);
+    await b.evaluate(async () => {
+      const store = await import('./store.js');
+      await store.open('vn-editor');
+      const { story } = await store.load(), [id, scene] = Object.entries(story.scenes)[0];
+      const project = { ...story.project, title: 'Other story', start: id, chapters: [{ id: 'ch01', name: 'One', scenes: [id] }] };
+      await store.replaceAll({ project, library: story.library, scenes: { [id]: { ...scene, title: 'Scene 1' } } }, new Map(), { cur: id, sel: 0, sub: 0 });
+    });
     await a.click('button.sc:has-text("Pancakes first")');
     await a.fill('#title', 'Pancakes from the old tab'); await a.waitForTimeout(900);
     assert.match(await a.textContent('#notice'), /aren’t saved on this device/);
-    await b.reload(); await b.waitForSelector('.step');
+    await b.goto(new URL('./', b.url()).href); await b.waitForSelector('.step');
     assert.equal(await b.inputValue('#story'), 'Other story');
     assert.deepEqual(await b.locator('button.sc').allTextContents(), ['Scene 1']);
   } finally {

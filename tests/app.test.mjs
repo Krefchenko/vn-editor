@@ -290,7 +290,6 @@ browserTest('opening a broken zip leaves the current story alone and says why', 
     const title = await textOf(page, '#story'), scenes = await count(page, '#scenes .sc');
     const cut = sampleBytes.slice(0, sampleBytes.length - 100);
     await page.setInputFiles('#file', { name: 'cut-off.zip', mimeType: 'application/zip', buffer: Buffer.from(cut) });
-    await page.click('#dlg [data-m=ok]');
     await wait(page, 400);
     assert.equal(await textOf(page, '#story'), title);
     assert.equal(await count(page, '#scenes .sc'), scenes);
@@ -305,7 +304,6 @@ browserTest('opening a zip with a damaged file leaves the current story alone', 
     const damaged = Buffer.from(sampleBytes);
     damaged[1200] ^= 0xff;
     await page.setInputFiles('#file', { name: 'damaged.zip', mimeType: 'application/zip', buffer: damaged });
-    await page.click('#dlg [data-m=ok]');
     await wait(page, 400);
     assert.equal(await textOf(page, '#story'), title);
     assert.match(await page.locator('#notice').innerText(), /damaged|not a zip/);
@@ -443,7 +441,6 @@ browserTest('a group with its own background is not offered “Join to the group
   const { page, close } = await open();
   try {
     await page.setInputFiles('#file', { name: 'join.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
-    await page.click('#dlg button[data-m="ok"]');
     await page.waitForSelector('.step[data-i="2"]');
     await page.click('.step[data-i="1"] button[data-a="stepMenu"]');
     await page.waitForSelector('#pop button');

@@ -7,6 +7,7 @@ import { background, character, designBackground, designCharacter, POSES, random
 import * as store from './store.js';
 import { adjust, fitOf, fitStyle, setFit } from './fit.js';
 import * as versions from './versions.js';
+import * as shelf from './shelf.js';
 import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, EFFECTS, FORMAT, MOODS } from './story.js';
 import { variableUses } from './variable-uses.js';
 import { HELP, TEXT_HELP } from './help.js';
@@ -30,7 +31,7 @@ const TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg:
 
 // S is the story plus where the writer is in it. Scenes and the project are replaced on
 // every change, never edited in place, so undo can simply keep the old ones.
-let S, assets = new Map(), urls = new Map(), unexported = false, unsynced = false;
+let S, assets = new Map(), urls = new Map(), unexported = false, unsynced = false, storyId = null, changedAt = 0;
 // Cards or Text for the Write view. Remembered on this device.
 let writing = localStorage.getItem('vn-write') === 'text' ? 'text' : 'cards';
 const addBar = $('#add').innerHTML;
@@ -60,7 +61,7 @@ function change(edit, key = '') {
     past.push({ ...S });
     if (past.length > 200) past.shift();
   }
-  lastKey = key; lastTime = now; future = []; unexported = unsynced = true;
+  lastKey = key; lastTime = now; future = []; unexported = unsynced = true; changedAt = now;
   S = { ...S, project: clone(S.project), scenes: { ...S.scenes, [S.cur]: clone(scene()) } };
   edit(scene());
   save();
@@ -71,7 +72,7 @@ function travel(from, to) {
   const old = S, typing = !!document.activeElement?.closest('#list');
   to.push({ ...S });
   S = { ...from.pop() };
-  lastKey = ''; unexported = unsynced = true;
+  lastKey = ''; unexported = unsynced = true; changedAt = Date.now();
   for (const [path, data] of Object.entries(S.replaced ?? {})) if (old.replaced?.[path] !== data) addAsset(path, data).catch(cantKeep);
   save(); draw();
   // The boxes are drawn again, so a writer who undid with the keyboard goes back to where they were typing.
@@ -82,7 +83,7 @@ function travel(from, to) {
 }
 
 let saveTimer, saving = Promise.resolve();
-const viewState = () => ({ cur: S.cur, sel: S.sel, sub: S.sub, writing, unexported, unsynced });
+const viewState = () => ({ cur: S.cur, sel: S.sel, sub: S.sub, writing, unexported, unsynced, changed: changedAt });
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 250);
@@ -95,11 +96,11 @@ function saveNow() {
 // The database can't finish a save while the page is closing, so the last edits are put aside
 // here, and picked up when the editor opens again.
 function remainder(rest) {
-  try { rest ? localStorage.setItem('vn-unsaved', JSON.stringify(rest)) : localStorage.removeItem('vn-unsaved'); } catch { /* no room: the save itself usually still finishes */ }
+  try { rest ? localStorage.setItem(shelf.unsavedKey(storyId), JSON.stringify(rest)) : localStorage.removeItem(shelf.unsavedKey(storyId)); } catch { /* no room: the save itself usually still finishes */ }
 }
 function pickUp(story, owner) {
   try {
-    const rest = JSON.parse(localStorage.getItem('vn-unsaved'));
+    const rest = JSON.parse(localStorage.getItem(shelf.unsavedKey(storyId)));
     if (!rest || rest.owner !== owner) return;
     for (const part of ['project', 'library']) if (rest[part]) story[part] = rest[part];
     Object.assign(story.scenes, rest.scenes);
@@ -942,13 +943,14 @@ const A = {
       }
     });
   },
-  storyMenu: e => pop(e, [['help', 'How to write a story'], ['read', 'Read it through'], ['find', 'Find and replace'], ['versions', 'Earlier versions'], ['chapter', 'Add a chapter'],
+  storyMenu: e => pop(e, [['shelf', 'My stories'], ['help', 'How to write a story'], ['read', 'Read it through'], ['find', 'Find and replace'], ['versions', 'Earlier versions'], ['chapter', 'Add a chapter'],
     ['webpage', 'Make a copy to share'], ['notes', notesLabel(S.project.title || 'Untitled story')], ['sync', syncConf ? 'GitHub sync settings' : 'Sync with GitHub'], ...(syncConf ? [['export', 'Export a zip']] : []),
     ['new', 'Start a new story'], ['import', 'Open a story zip'], ['sample', 'Open the sample story']], 'menu', what => {
     e.focus({ preventScroll: true });
-    ({ help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), versions: openVersions, chapter: addChapter, webpage: makeWebPage, notes: () => openReaderNotes({ story: () => S, modal, esc, openScene }), sync: () => syncSettings(), export: exportStory, new: newStory, import: () => $('#file').click(), sample: openSample })[what]();
+    ({ shelf: openShelf, help: openHelp, read: () => openRead(tools), find: () => findAndReplace(tools), versions: openVersions, chapter: addChapter, webpage: makeWebPage, notes: () => openReaderNotes({ story: () => S, modal, esc, openScene }), sync: () => syncSettings(), export: exportStory, new: newStory, import: () => $('#file').click(), sample: openSample })[what]();
   }),
   help: () => openHelp(),
+  shelf: openShelf,
   sync: () => runSync(),
   export: exportStory,
   ...libActions,
@@ -1038,7 +1040,7 @@ document.addEventListener('change', async ev => {
   if (e.id === 'title' && /^new_scene(_\d+)?$/.test(S.cur) && e.value.trim()) renameScene(S.cur, slug(e.value, S.scenes));
   if (e.id === 'file' && e.files[0]) {
     const file = e.files[0];
-    await openZip(() => file.arrayBuffer(), { title: `Open ${file.name}?`, text: `It replaces the story in the editor${unexported ? ', including changes you haven’t exported' : ''}.`, ok: 'Open', danger: true });
+    await openZip(() => file.arrayBuffer());
     e.value = '';
   }
 });
@@ -1117,6 +1119,7 @@ document.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); $('#dlg .btns .pri')?.click(); }
     return;
   }
+  if (!$('#shelf').hidden) return;
   if (player) return player.key(ev);
   if (ev.key === 'Escape') {
     if (popped) { const { from } = popped; closePop(); from.focus(); }
@@ -1240,21 +1243,24 @@ function stop() {
 
 // ---------- opening and exporting ----------
 async function exportStory() {
+  if (await sendZip(S, assets)) { unexported = false; save(); refresh(); }
+}
+// Makes a zip of a story, then shares it or downloads it. False if it was not sent.
+async function sendZip(story, files) {
   const when = new Date(), two = n => String(n).padStart(2, '0');
-  const name = `${slug(S.project.title)}-${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}-${two(when.getHours())}${two(when.getMinutes())}.zip`;
-  const file = new File([toZip(S, assets)], name, { type: 'application/zip' });
+  const name = `${slug(story.project.title)}-${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}-${two(when.getHours())}${two(when.getMinutes())}.zip`;
+  const file = new File([toZip(story, files)], name, { type: 'application/zip' });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); } catch (e) {
       if (e.name !== 'AbortError') notice(`The story could not be exported (${e.message}).`);
-      return;
+      return false;
     }
   } else {
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
-  unexported = false;
-  save(); refresh();
+  return true;
 }
 // One .html file that plays the story in any browser, with its pictures and sounds inside.
 async function makeWebPage() {
@@ -1276,11 +1282,11 @@ async function makeWebPage() {
     if (e.name !== 'AbortError') notice(`The copy could not be made (${e.message}).`);
   }
 }
-async function openZip(read, question) {
-  if (question && !await sure(question)) return;
+// Opens a zip as a story of its own on the shelf.
+async function openZip(read) {
   try {
     const { story, assets: files } = await fromZip(new Uint8Array(await read()));
-    await replaceStory(story, files);
+    await addStory(story, files);
   } catch (e) { notice(e.message); }
 }
 async function replaceStory(story, files) {
@@ -1289,11 +1295,11 @@ async function replaceStory(story, files) {
   try { await versions.keepOrFail(S, assets); } catch (e) { await saveNow(); return notice(e.message); }
   const next = { ...story, cur: story.project.start, sel: 0, sub: 0 };
   await store.replaceAll(story, files, { cur: next.cur, sel: 0, sub: 0, unexported: false, unsynced: true });
-  // Another story: the next sync asks which story to keep.
+  // The story was replaced, so the next sync asks which one to keep.
   syncBase = null;
   await store.setSync('base', null);
   S = next;
-  past = []; future = []; unexported = false; unsynced = true; mode = 'edit';
+  past = []; future = []; unexported = false; unsynced = true; changedAt = Date.now(); mode = 'edit';
   setAssets(files);
   $('#app').classList.remove('drawer');
   notice('');
@@ -1305,8 +1311,7 @@ const sampleZip = async () => {
   if (!reply.ok) throw new Error('The sample story could not be loaded.');
   return reply.arrayBuffer();
 };
-const losing = () => unexported ? 'You have changes that aren’t exported, and they will be lost. ' : '';
-const openSample = () => openZip(sampleZip, { title: 'Open the sample story?', text: `${losing()}It replaces the story in the editor.`, ok: 'Open the sample', danger: true });
+const openSample = () => openZip(sampleZip);
 // A story with nothing in it, or with the pictures and sounds kept. Offers to export changes first.
 async function newStory(draft = {}) {
   const begin = await modal(`<h2>Start a new story</h2>
@@ -1314,29 +1319,55 @@ async function newStory(draft = {}) {
     <fieldset><legend>What to begin with</legend>
     ${[['scene', 'A first scene with the characters here. You pick who, where and what they say'], ['library', 'An empty story, with the pictures and sounds already here'], ['bare', 'An empty story, with nothing in it']]
     .map(([v, t]) => `<label class="radio"><input type="radio" name="begin" value="${v}"${v === (draft.how ?? 'scene') ? ' checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>
-    ${unexported ? '<p class="hint">You have changes that aren’t exported. Starting a story replaces them, so export first to keep them.</p>' : ''}
     <p class="bad" id="dlg-bad" role="alert" hidden></p>`,
-  [...(unexported ? [['export', 'Export first']] : []), ['start', 'Start the story', 'pri'], ['cancel', 'Cancel']], '', v => {
+  [['start', 'Start the story', 'pri'], ['cancel', 'Cancel']], '', () => {
     const title = $('#dlg-field').value.trim(), how = $('input[name=begin]:checked').value;
-    if (v === 'export') return { export: true, title, how };
     return title ? { title, how } : complain('Give the story a name.');
   }, null);
   if (!begin) return;
-  if (begin.export) {
-    await exportStory();
-    return newStory(begin);
-  }
   if (begin.how === 'scene') {
     const story = await startSheet({ library: S.library, title: begin.title, esc, face, picture: img });
-    return story ? replaceStory(story, assets) : newStory(begin);
+    return story ? addStory(story, assets) : newStory(begin);
   }
   const bare = begin.how === 'bare', id = 'scene_1', empty = { characters: {}, backgrounds: {}, music: {}, sounds: {} };
-  replaceStory({
+  addStory({
     project: { format: FORMAT, title: begin.title, start: id, variables: {}, chapters: [{ id: 'ch01', name: 'One', scenes: [id] }] },
     library: bare ? empty : S.library,
     scenes: { [id]: { id, title: 'Scene 1', background: bare ? '' : Object.keys(places())[0] ?? '', music: 'none', next: '', steps: [{ id: newId('s'), type: 'text', character: '', background: '', music: '', boxes: [newBox()] }] } },
   }, bare ? new Map() : assets);
 }
+// ---------- stories on the shelf ----------
+// Opening another story starts the editor again on it, so nothing from this one (undo, pictures, the
+// open scene) carries over. Everything is saved first, and the scene and line of each story are kept.
+async function switchTo(id) {
+  if (id === storyId) return;
+  await saveNow();
+  shelf.remember(id);
+  history.replaceState(null, '', `#story=${id}`);
+  location.reload();
+}
+async function addStory(story, files) {
+  await switchTo(await shelf.add(story, files));
+}
+const sampleStory = async () => {
+  const { story, assets: files } = await fromZip(new Uint8Array(await sampleZip()));
+  return shelf.add(story, files);
+};
+async function renameStory(id, title) {
+  if (id !== storyId) return shelf.rename(id, title);
+  change(() => { S.project.title = title; });
+  await saveNow();
+}
+async function exportById(id) {
+  if (id === storyId) return exportStory();
+  const { story, assets: files } = await store.readAll(shelf.dbName(id));
+  await sendZip(story, files);
+}
+async function openShelf() {
+  await saveNow();
+  return shelf.show({ current: storyId, go: switchTo, newStory, openFile: () => $('#file').click(), openSample, addSample: sampleStory, ask, sure, ago, rename: renameStory, exportStory: exportById });
+}
+
 // Puts one scene back from an earlier version, as one undo step.
 async function bringBack(part) {
   await keepFiles([...part.files], () => { S.project = part.project; S.library = part.library; S.scenes[part.id] = part.scene; S.cur = part.id; S.sel = 0; S.sub = 0; });
@@ -1596,8 +1627,12 @@ addEventListener('pagehide', () => {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 
 try {
+  shelf.finishDeletes();
+  storyId = shelf.currentId();
+  shelf.remember(storyId);
+  history.replaceState(null, '', `#story=${storyId}`);
   const stuck = setTimeout(() => notice('The editor is waiting for its storage. Close any other copies of it (other tabs or windows), or close the app fully and open it again.'), 5000);
-  await store.open(() => notice('Close any other copies of the editor (in other tabs or windows) so this one can start.'));
+  await store.open(shelf.dbName(storyId), () => notice('Close any other copies of the editor (in other tabs or windows) so this one can start.'));
   clearTimeout(stuck);
   [syncConf, syncBase, lastSync] = await Promise.all(['conf', 'base', 'last'].map(store.getSync));
   syncConf ??= null; syncBase ??= null; lastSync ??= 0;
@@ -1610,6 +1645,7 @@ try {
     S = { ...found.story, cur: found.view.cur ?? found.story.project.start, sel: found.view.sel ?? 0, sub: found.view.sub ?? 0 };
     unexported = !!found.view.unexported;
     unsynced = found.view.unsynced ?? true;
+    changedAt = found.view.changed ?? 0;
     setAssets(found.assets);
     draw(); save();
     $('.step.on')?.scrollIntoView({ block: 'nearest' });

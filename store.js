@@ -18,23 +18,101 @@ const all = request => new Promise((ok, fail) => {
 // 'history' holds the records of earlier versions, 'pieces' the content they point to (see versions.js).
 const STORES = ['story', 'scenes', 'assets', 'history', 'pieces'];
 
-// Opens whatever version is there, and upgrades only if a store is missing. An upgrade waits
-// for every other copy of the editor to let go, so each copy closes its connection when asked.
-export async function open(blocked) {
-  db = await all(indexedDB.open('vn-editor'));
-  if (STORES.some(name => !db.objectStoreNames.contains(name))) {
-    const version = db.version + 1;
-    db.close();
-    const request = indexedDB.open('vn-editor', version);
-    request.onupgradeneeded = () => { for (const name of STORES) if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name); };
+// Opens a story's database, creating it, or adding any store it lacks (a story kept by an older editor
+// gets only the stores it is missing). An upgrade waits for every other copy of the editor to let go.
+async function connect(name, blocked) {
+  let handle = await all(indexedDB.open(name));
+  if (STORES.some(store => !handle.objectStoreNames.contains(store))) {
+    const version = handle.version + 1;
+    handle.close();
+    const request = indexedDB.open(name, version);
+    request.onupgradeneeded = () => { for (const store of STORES) if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store); };
     request.onblocked = blocked;
-    db = await all(request);
+    handle = await all(request);
   }
+  return handle;
+}
+
+// The story the editor has open. Each story has a database of its own (see shelf.js).
+export async function open(name, blocked) {
+  db = await connect(name, blocked);
   db.onversionchange = () => db.close();
   navigator.storage?.persist?.(); // asks the browser not to clear this when space is short
 }
 
-// Each story has an id. A copy of the editor that loaded another story no longer has this one, and must not save.
+// Runs work on another story's database, without opening it in the editor.
+export async function withStory(name, work) {
+  const handle = await connect(name);
+  try { return await work(handle); } finally { handle.close(); }
+}
+
+// Every record of the named stores, as [key, value] pairs.
+async function dump(handle, names) {
+  const out = {};
+  for (const name of names) {
+    const store = handle.transaction(name).objectStore(name);
+    const [keys, values] = await Promise.all([all(store.getAllKeys()), all(store.getAll())]);
+    out[name] = keys.map((key, i) => [key, values[i]]);
+  }
+  return out;
+}
+
+// What a story card needs: its settings, its scenes and the first scene’s picture, read without opening the story.
+export function summaryOf(name) {
+  return withStory(name, async handle => {
+    const get = (store, key) => all(handle.transaction(store).objectStore(store).get(key));
+    const [project, library, view, conf, scenes] = await Promise.all([get('story', 'project'), get('story', 'library'), get('story', 'view'), get('story', 'sync:conf'), all(handle.transaction('scenes').objectStore('scenes').getAll())]);
+    const first = scenes.find(s => s.id === project?.chapters[0]?.scenes[0]), path = library?.backgrounds?.[first?.background]?.image;
+    const data = path ? await get('assets', path) : undefined;
+    return { project, library, view: view ?? {}, synced: !!conf, scenes, picture: data && { path, data } };
+  });
+}
+
+// A whole story, as the editor would open it.
+export function readAll(name) {
+  return withStory(name, async handle => {
+    const data = await dump(handle, ['story', 'scenes', 'assets']), story = Object.fromEntries(data.story);
+    return { story: { project: story.project, library: story.library, scenes: Object.fromEntries(data.scenes) }, assets: new Map(data.assets), view: story.view ?? {} };
+  });
+}
+
+// A new story, with everything in it at once.
+export function create(name, story, assets, view) {
+  return withStory(name, async handle => {
+    const tx = handle.transaction(['story', 'scenes', 'assets'], 'readwrite');
+    tx.objectStore('story').put(story.project, 'project');
+    tx.objectStore('story').put(story.library, 'library');
+    tx.objectStore('story').put(view, 'view');
+    for (const id in story.scenes) tx.objectStore('scenes').put(story.scenes[id], id);
+    for (const [path, data] of assets) tx.objectStore('assets').put(data, path);
+    await done(tx);
+  });
+}
+
+// A copy with its own title. Its sync settings stay behind, so the copy is not sent to the same place.
+export async function copy(from, to, title) {
+  const data = await withStory(from, handle => dump(handle, STORES));
+  await withStory(to, async handle => {
+    const tx = handle.transaction(STORES, 'readwrite');
+    for (const name of STORES) for (const [key, value] of data[name]) {
+      if (name === 'story' && key.startsWith('sync:')) continue;
+      tx.objectStore(name).put(key === 'project' ? { ...value, title } : value, key);
+    }
+    await done(tx);
+  });
+}
+
+export async function rename(name, title) {
+  await withStory(name, async handle => {
+    const project = await all(handle.transaction('story').objectStore('story').get('project'));
+    const tx = handle.transaction('story', 'readwrite');
+    tx.objectStore('story').put({ ...project, title }, 'project');
+    await done(tx);
+  });
+}
+
+// Each story has an id, which changes when the whole story is replaced. A copy of the editor that loaded what was
+// there before no longer has this one, and must not save.
 export async function load() {
   const tx = db.transaction(['story', 'scenes', 'assets']);
   const [project, library, view, id, list, paths, data] = await Promise.all([
