@@ -3,6 +3,7 @@ import { explore, numbers, playedIssues } from './check.js';
 import { Play } from './play.js';
 import { toHtml, plain } from './text.js';
 import { GitHub, sync, SyncError } from './sync.js';
+import { background, character, designBackground, designCharacter, POSES, randomBackground, randomLook } from './maker.js';
 import * as store from './store.js';
 import { adjust, fitOf, fitStyle, setFit } from './fit.js';
 import { clone, fromZip, issues, isText, links, newBox, newId, newOption, reachable, sceneIds, slug, toZip, upgrade, usage, usedFiles, EFFECTS, FORMAT } from './story.js';
@@ -57,6 +58,7 @@ function travel(from, to) {
   to.push({ ...S });
   S = { ...from.pop() };
   lastKey = ''; unexported = unsynced = true;
+  redrawMade();
   save(); draw();
 }
 
@@ -331,7 +333,7 @@ function drawCheck() {
       ? how.endings.map(e => `<button class="issue" data-a="open" data-id="${esc(e.scene)}">${place(S.scenes[e.scene].background)}<span><b>${esc(sceneName(e.scene))}</b>${esc(shortPath(e.path) || 'Starts here')}</span></button>`).join('')
       : '<p>No play reaches an ending.</p>')
     + '<h3>Your story in numbers</h3>'
-    + `<div class="stats"><div><b>${n.words.toLocaleString('en-GB')}</b><small>words</small></div><div><b>${n.scenes}</b><small>scenes</small></div><div><b>${n.choices}</b><small>choices</small></div><div><b>${how ? n.endings + plus : '…'}</b><small>endings</small></div><div><b>${minutes}</b><small>minutes to read</small></div></div>`
+    + `<div class="stats"><div><b>${n.words.toLocaleString('en-GB')}</b><small>words</small></div><div><b>${n.scenes}</b><small>${n.scenes === 1 ? 'scene' : 'scenes'}</small></div><div><b>${n.choices}</b><small>${n.choices === 1 ? 'choice' : 'choices'}</small></div><div><b>${how ? n.endings + plus : '…'}</b><small>${how && n.endings === 1 ? 'ending' : 'endings'}</small></div><div><b>${minutes}</b><small>${minutes === '1' || minutes === 1 ? 'minute' : 'minutes'} to read</small></div></div>`
     + '<h3>Lines per character</h3>' + (n.perCharacter.length
       ? n.perCharacter.map(([id, lines, words]) => `<div class="bar"><span>${esc(personName(id))}</span><span class="track"><i style="width:${lines / most * 100}%;background:${colourOf(id)}"></i></span><small>${lines} ${lines === 1 ? 'line' : 'lines'}, ${words.toLocaleString('en-GB')} words</small></div>`).join('')
       : '<p>No one speaks in this story yet.</p>');
@@ -522,11 +524,11 @@ function drawLibrary() {
     h += Object.entries(people()).map(([id, c]) => `<section class="ent" data-kind="characters" data-id="${esc(id)}"><div class="row">${face(id)}${field('name', c.name, 'Character name', 'class="big"')}<input type="color" data-lib="color" value="${esc(/^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '#2440e0')}" aria-label="Name tag colour for ${esc(c.name)}"><small>${usedText(n('character', id))}</small>${dots('libMenu', `Options for ${esc(c.name)}`)}</div>
       <div class="tiles poses">${Object.entries(c.poses ?? {}).map(([p, pose]) => `<div class="tile" data-pose="${esc(p)}"><button class="pic" data-a="replace" aria-label="Replace the picture for ${esc(pose.name)}">${img(pose.image)}</button><div class="row">${field('pose', pose.name, 'Pose name')}${dots('poseMenu', `Options for ${esc(pose.name)}`)}</div><small>${usedText(n('pose', `${id}/${p}`))}</small></div>`).join('')}
       <button class="tile addtile" data-a="addFiles" data-what="pose">Add poses</button></div></section>`).join('')
-      + '<button class="out" data-a="addCharacter">Add a character</button>';
+      + '<div class="row"><button class="out" data-a="addCharacter">Add a character</button><button class="out" data-a="makeCharacter">Make a character</button></div>';
   }
   if (libTab === 'backgrounds') {
     h += `<div class="tiles wide">${Object.entries(places()).map(([id, b]) => `<div class="tile" data-kind="backgrounds" data-id="${esc(id)}"><button class="pic" data-a="replace" aria-label="Replace the picture for ${esc(b.name)}">${img(b.image)}</button><div class="row">${field('name', b.name, 'Background name')}${dots('libMenu', `Options for ${esc(b.name)}`)}</div><small>${usedText(n('background', id))}</small></div>`).join('')}
-      <button class="tile addtile" data-a="addFiles" data-what="backgrounds">Add backgrounds</button></div>`;
+      <button class="tile addtile" data-a="addFiles" data-what="backgrounds">Add backgrounds</button><button class="tile addtile" data-a="makeBackground">Make a background</button></div>`;
   }
   if (libTab === 'sounds') {
     const list = (kind, title, word) => `<h3>${title}</h3>${Object.entries(S.library[kind]).map(([id, m]) => `<div class="ent row" data-kind="${kind}" data-id="${esc(id)}"><button class="ic" data-a="listen" data-kind="${kind}" data-v="${esc(id)}" aria-label="Listen to ${esc(m.name)}">${PLAY}</button>${field('name', m.name, `Name of ${word}`, 'class="big"')}<small>${esc(m.file?.split('/').pop() ?? '')}<br>${usedText(n(kind === 'music' ? 'music' : 'sound', id))}</small>${dots('libMenu', `Options for ${esc(m.name)}`)}</div>`).join('')}<button class="out" data-a="addFiles" data-what="${kind}">Add ${title.toLowerCase()}</button>`;
@@ -608,6 +610,24 @@ function changeKind(name, kind) {
       for (const r of [x.if, ...(x.options ?? []).map(o => o.if)]) if (r?.var === name) Object.assign(r, text ? { op: '==', value: '' } : { op: '>=', value: 1 });
     });
   });
+}
+
+// Made pictures are drawn from their look, so each one can be drawn again. Only pictures still at the made path are redrawn.
+function madePictures(kind, id, item) {
+  if (kind === 'characters') return Object.entries(item.poses ?? {}).filter(([p, pose]) => pose.image === `art/characters/${id}/${p}.svg`).map(([p, pose]) => [pose.image, character(item.look, p)]);
+  return item.image === `art/backgrounds/${id}.svg` ? [[item.image, background(item.look.kind, item.look.time, item.look.palette)]] : [];
+}
+async function keepFiles(files) {
+  try { for (const [path, text] of files) await addAsset(path, new TextEncoder().encode(text)); return true; } catch (err) { notice(`The pictures couldn’t be saved on this device (${err.message}).`); return false; }
+}
+// Undo and redo can bring back an older look, so the pictures are brought back to match it.
+function redrawMade() {
+  for (const kind of ['characters', 'backgrounds']) for (const [id, item] of Object.entries(S.library[kind])) {
+    if (!item.look) continue;
+    for (const [path, text] of madePictures(kind, id, item)) {
+      if (!assets.has(path) || new TextDecoder().decode(assets.get(path)) !== text) addAsset(path, new TextEncoder().encode(text)).catch(err => notice(`The pictures couldn’t be saved on this device (${err.message}).`));
+    }
+  }
 }
 
 // Files from the iPad: Photos, Files or the camera.
@@ -692,8 +712,10 @@ const libActions = {
   libMenu(e) {
     const { kind, id } = libSpot(e), word = { characters: 'character', backgrounds: 'background', music: 'music', sounds: 'sound' }[kind];
     const n = usage(S).get(`${word}:${id}`) ?? 0, audio = kind === 'music' || kind === 'sounds';
-    pop(e, [...(kind === 'characters' ? [] : [['replace', audio ? 'Replace the file' : 'Replace the picture']]),
+    const made = S.library[kind][id]?.look;
+    pop(e, [...(made ? [['look', kind === 'characters' ? 'Change how they look' : 'Change how it looks']] : []), ...(kind === 'characters' ? [] : [['replace', audio ? 'Replace the file' : 'Replace the picture']]),
       ['delete', n ? `Can’t delete: ${usedText(n).toLowerCase()}` : 'Delete', false, !!n]], '', what => {
+      if (what === 'look') return libActions.changeLook(e);
       if (what === 'replace') return libActions.replace(e);
       changeLibrary(lib => { delete lib[kind][id]; });
     });
@@ -705,6 +727,30 @@ const libActions = {
       if (what === 'fit') return fitPose(id, pose);
       changeLibrary(lib => { delete lib.characters[id].poses[pose]; });
     });
+  },
+  async makeCharacter() {
+    const made = await designCharacter(randomLook(), '');
+    if (!made) return;
+    const id = slug(made.name, people(), 'character');
+    const next = { name: made.name, color: COLORS[Object.keys(people()).length % COLORS.length], look: made.look, poses: Object.fromEntries(POSES.map(([p, name]) => [p, { name, image: `art/characters/${id}/${p}.svg` }])) };
+    if (!await keepFiles(madePictures('characters', id, next))) return;
+    changeLibrary(lib => { lib.characters[id] = next; });
+  },
+  async makeBackground() {
+    const made = await designBackground(randomBackground(), '');
+    if (!made) return;
+    const id = slug(made.name, places(), 'background');
+    const next = { name: made.name, image: `art/backgrounds/${id}.svg`, look: made.look };
+    if (!await keepFiles(madePictures('backgrounds', id, next))) return;
+    changeLibrary(lib => { lib.backgrounds[id] = next; });
+  },
+  async changeLook(e) {
+    const { kind, id } = libSpot(e), item = S.library[kind][id];
+    const made = await (kind === 'characters' ? designCharacter : designBackground)(item.look);
+    if (!made) return;
+    const next = { ...item, look: made.look };
+    if (!await keepFiles(madePictures(kind, id, next))) return;
+    changeLibrary(lib => { lib[kind][id] = next; });
   },
   addVariable() {
     const id = askVariable();
